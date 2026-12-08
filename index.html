@@ -72,13 +72,15 @@ h2{font-size:32px;margin-bottom:6px}
 .pl:disabled{opacity:.25;cursor:default}
 .pl[data-s=y]{background:var(--blue);border:2px solid var(--blue);color:#fff}
 .pl[data-s=n]{border:2px solid var(--red);color:var(--red);text-decoration:line-through}
-.pl.in{box-shadow:0 0 0 3px #fff,0 0 0 5px var(--blue)}
-.pl.in:not([data-s=y]){box-shadow:0 0 0 3px #fff,0 0 0 5px var(--red)}
+.pl.in{border:4px solid #fff!important;box-shadow:0 0 0 2px var(--blue),0 0 12px rgba(255,255,255,.55);color:#fff}
+.pl.in[data-s=y]{background:var(--blue)}
+.pl.in:not([data-s=y]){border-style:dashed!important;box-shadow:0 0 0 2px var(--blue)}
 .leg{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--mut);margin:-6px 0 14px;align-items:center}
 .leg span{display:inline-flex;align-items:center;gap:8px}
 .leg i{display:inline-block;width:22px;height:16px;border-radius:5px;border:2px dashed var(--line)}
 .leg i.y{background:var(--blue);border:2px solid var(--blue)}
-.leg i.in{background:var(--blue);border:2px solid var(--blue);box-shadow:0 0 0 2px #fff,0 0 0 4px var(--blue)}
+.leg i.in{background:var(--blue);border:3px solid #fff;box-shadow:0 0 0 2px var(--blue)}
+.leg i.inq{border:3px dashed #fff;box-shadow:0 0 0 2px var(--blue)}
 .leg i.n{border:2px solid var(--red)}
 .empty{padding:24px 16px;color:var(--mut)}
 </style>
@@ -87,7 +89,7 @@ h2{font-size:32px;margin-bottom:6px}
   <section aria-labelledby="hAv">
     <h2 id="hAv">Kdo může</h2>
     <p class="hint">Najdi své jméno a ťukni na každý zápas zvlášť (den a čas). Přepíná se: nevím → můžu → nemůžu. Číslo je STR, písmena soupisky.</p>
-    <div class="leg"><span><i></i>nevím</span><span><i class="y"></i>můžu, zatím náhradník</span><span><i class="in"></i>hraju v základní sestavě</span><span><i class="n"></i>nemůžu</span></div>
+    <div class="leg"><span><i></i>nevím</span><span><i class="y"></i>můžu, zatím náhradník</span><span><i class="in"></i>hraju v základní sestavě</span><span><i class="inq"></i>v sestavě, ale ještě nepotvrdil</span><span><i class="n"></i>nemůžu</span></div>
     <div class="list" id="avail"><div class="empty">Načítám soupisku…</div></div>
   </section>
 
