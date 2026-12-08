@@ -8,6 +8,8 @@ const SPREADSHEET_ID = '1YwUvfy9kHcgUZ1DZwZdMxAT8B3FEJmdBFnmDlBOCsu0';
 const SHEET = 'hraci';
 const COLS = ['id', 'name', 'nick', 'str', 'el', 'a'];
 const LSHEET = 'sestavy';
+const CSHEET = 'auta';
+const TEAMS = { 'Divize': 'A', 'KS I.tř.': 'B', 'OP1': 'C' };
 
 const SEED = [
   ['s37960', 'Brázdil Jiří', '', 1808, 'A'],
@@ -59,15 +61,16 @@ function addTeamC() {
   lsheet_();
 }
 
-function lsheet_() {
+function lsheet_(name) {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  let sh = ss.getSheetByName(LSHEET);
-  if (!sh) { sh = ss.insertSheet(LSHEET); sh.appendRow(['zapas', 'sestava', 'zmeneno']); sh.setFrozenRows(1); }
+  name = name || LSHEET;
+  let sh = ss.getSheetByName(name);
+  if (!sh) { sh = ss.insertSheet(name); sh.appendRow(['zapas', name === CSHEET ? 'ridici' : 'sestava', 'zmeneno']); sh.setFrozenRows(1); }
   return sh;
 }
 
-function readLineups_() {
-  const v = lsheet_().getDataRange().getValues();
+function readLineups_(name) {
+  const v = lsheet_(name).getDataRange().getValues();
   const o = {};
   v.slice(1).forEach(r => { if (r[0]) o[String(r[0])] = parseJson_(r[1]); });
   return o;
@@ -81,7 +84,8 @@ function readAll_() {
     id: String(r[0]), name: String(r[1]), nick: String(r[2] || ''),
     str: Number(r[3]) || 0,
     el: String(r[4] || '').split(',').map(s => s.trim()).filter(Boolean),
-    a: parseJson_(r[5])
+    a: parseJson_(r[5]),
+    born: Number(r[6]) || 0
   }));
 }
 
@@ -98,7 +102,10 @@ function json_(o) {
 }
 
 function state_() {
-  return { ok: true, players: readAll_(), lineups: readLineups_(), strAt: PropertiesService.getScriptProperties().getProperty('strAt') || '' };
+  const P = PropertiesService.getScriptProperties();
+  let matches = [];
+  try { matches = JSON.parse(P.getProperty('matches') || '[]'); } catch (e) {}
+  return { ok: true, players: readAll_(), lineups: readLineups_(), cars: readLineups_(CSHEET), matches: matches, strAt: P.getProperty('strAt') || '' };
 }
 
 /** Sezóna na STISu: od července nový ročník (2026 = 2026/27). */
@@ -107,6 +114,7 @@ function season_() { const d = new Date(); return d.getMonth() >= 6 ? d.getFullY
 /** Stáhne aktuální STR všech hráčů ze STISu a zapíše změny do tabulky. */
 function updateSTR() {
   const sh = sheet_();
+  if (sh.getRange(1, 7).getValue() !== 'born') sh.getRange(1, 7).setValue('born');
   const v = sh.getDataRange().getValues();
   let changed = 0;
   for (let i = 1; i < v.length; i++) {
@@ -117,12 +125,40 @@ function updateSTR() {
       const html = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText();
       const s = html.match(/STR:\s*(?:<[^>]*>\s*)*(\d{3,4})/);
       if (s && Number(s[1]) !== Number(v[i][3])) { sh.getRange(i + 1, 4).setValue(Number(s[1])); changed++; }
+      const b = html.match(/Rok narození:\s*(?:<[^>]*>\s*)*(\d{4})/);
+      if (b && Number(b[1]) !== Number(v[i][6])) sh.getRange(i + 1, 7).setValue(Number(b[1]));
     } catch (e) { console.log('STR ' + v[i][1] + ': ' + e); }
     Utilities.sleep(250);
   }
   PropertiesService.getScriptProperties().setProperty('strAt', new Date().toISOString());
   console.log('Změněno STR: ' + changed);
+  updateSchedule();
   return changed;
+}
+
+/** Stáhne ze STISu rozpis zápasů družstev A, B a C a uloží ho pro stránku. */
+function updateSchedule() {
+  const url = 'https://stis.ping-pong.cz/los-vse/svaz-420707/rocnik-' + season_() + '/oddil-420707002';
+  const html = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText();
+  const strip = s => s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  const out = [];
+  html.split(/<tr[ >]/).forEach(row => {
+    const td = (row.match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).map(strip);
+    if (td.length < 5) return;
+    const team = TEAMS[td[2]];
+    const d = td[1].match(/(\d{2})\.(\d{2})\.(\d{4})\s+(\d{1,2}):(\d{2})/);
+    if (!team || !d) return;
+    const home = /SLAVIA Krom/i.test(td[3]);
+    const opp = home ? td[4] : td[3];
+    out.push([team, d[3] + '-' + d[2] + '-' + d[1], ('0' + d[4]).slice(-2) + ':' + d[5], opp, home ? 1 : 0]);
+  });
+  if (out.length) {
+    const P = PropertiesService.getScriptProperties();
+    P.setProperty('matches', JSON.stringify(out));
+    P.setProperty('schedAt', new Date().toISOString());
+  }
+  console.log('Zápasů v rozpisu: ' + out.length);
+  return out.length;
 }
 
 /** Spusť jednou ručně: nastaví každodenní aktualizaci STR (ráno 5–6 h) a hned ji provede. */
@@ -172,6 +208,15 @@ function doPost(e) {
         if (row > 1) ls.getRange(row, 2, 1, 2).setValues([[val, new Date()]]);
         else ls.appendRow([b.mid, val, new Date()]);
       }
+    } else if (b.op === 'car') {
+      if (!/^[ABC]-\d{4}-\d{2}-\d{2}-\d{2}:\d{2}$/.test(b.mid)) throw new Error('Špatný zápas');
+      const cs = lsheet_(CSHEET);
+      const mids = cs.getDataRange().getValues().map(r => String(r[0]));
+      const row = mids.indexOf(b.mid) + 1;
+      const ids = (b.drivers || []).map(String).filter(x => /^[\w-]{1,20}$/.test(x)).slice(0, 3);
+      if (!ids.length) { if (row > 1) cs.deleteRow(row); }
+      else if (row > 1) cs.getRange(row, 2, 1, 2).setValues([[JSON.stringify({ drivers: ids }), new Date()]]);
+      else cs.appendRow([b.mid, JSON.stringify({ drivers: ids }), new Date()]);
     } else if (b.op === 'del') {
       const r = rowOf_(b.id); if (r > 0) sh.deleteRow(r);
     }

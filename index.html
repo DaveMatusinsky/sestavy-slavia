@@ -122,6 +122,9 @@ h2{font-size:32px;margin-bottom:6px}
 .ed .sep{border-top:1px dashed var(--line);margin:4px 0}
 .ed .bt{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
 .ed .err{color:var(--red);font-size:14px}
+.car{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);font-size:14px;color:var(--mut)}
+.car b{color:var(--ink)}
+.car em{font-style:normal;color:var(--red)}
 
 </style>
   <section aria-labelledby="hSe">
@@ -174,7 +177,7 @@ summary{padding:16px 18px;font:700 24px "Barlow Condensed",sans-serif;cursor:poi
         <input id="addS" placeholder="STR" aria-label="STR" inputmode="numeric" maxlength="4">
         <button class="btn" type="submit">Přidat</button>
       </form>
-      <p class="capt" id="capt">Soupisky a rozpis zápasů ze STISu k 8. 12. 2026. STR se každé ráno samo aktualizuje ze STISu.</p>
+      <p class="capt" id="capt">Soupisky ze STISu k 8. 12. 2026. STR i rozpis zápasů se každé ráno samy aktualizují ze STISu.</p>
     </div>
   </details>
 </section>
@@ -191,7 +194,7 @@ const API='https://script.google.com/macros/s/AKfycbyx1NST2Ub61oLPxBgTvEhjTy8mTy
 const CAPT={A:'Dohnymu',B:'Jarynovi',C:'Radimovi'};
 
 // Rozpis A (divize), B (KS I. tř.) a C (OP1) ze STISu, sezóna 2026/27; 1 = doma
-const M=[
+let M=[
 ['C','2026-12-11','18:00','ST Kvasice B',0],
 ['B','2026-12-12','13:30','TJ Bystřice p.H. B',1],['A','2026-12-12','17:00','TJ Bystřice p.H.',1],
 ['B','2026-12-13','08:00','ZŠ Strání',1],['A','2026-12-13','11:00','TJ Holešov',1],
@@ -219,14 +222,21 @@ const M=[
 ['B','2027-03-13','17:00','KST Hluk',0],['A','2027-03-13','17:30','ST Bílovice',0],
 ['C','2027-03-19','18:00','TJ Bystřice p. H. C',1]
 ].map(([team,date,time,opp,home])=>({id:`${team}-${date}-${time}`,team,date,time,opp,home}));
+const mkM=a=>a.map(([team,date,time,opp,home])=>({id:`${team}-${date}-${time}`,team,date,time,opp,home}));
 const PRIO={A:0,B:1,C:2};
 
 // víkend = pátek–neděle, klíčem je sobota
 const sat=d=>{const x=new Date(d+'T12:00');const off=x.getDay()===0?-1:6-x.getDay();x.setDate(x.getDate()+off);return key(x)};
 const shift=(d,n)=>{const x=new Date(d+'T12:00');x.setDate(x.getDate()+n);return key(x)};
-const WEEKS=[...new Set(M.map(m=>sat(m.date)))].sort();
+let WEEKS=[...new Set(M.map(m=>sat(m.date)))].sort();
 const today=key(new Date());
-let wi=WEEKS.findIndex(w=>shift(w,1)>=today);if(wi<0)wi=WEEKS.length-1;
+const upcoming=()=>{let i=WEEKS.findIndex(w=>shift(w,1)>=today);return i<0?WEEKS.length-1:i};
+let wi=upcoming(),lastMJ='';
+function setMatches(list){
+  const js=JSON.stringify(list);if(!list||!list.length||js===lastMJ)return;lastMJ=js;
+  const cur=WEEKS[wi];M=mkM(list);WEEKS=[...new Set(M.map(m=>sat(m.date)))].sort();
+  const k=WEEKS.indexOf(cur);wi=k>=0?k:upcoming();const s=WEEKS[wi];DAYS=[shift(s,-1),s,shift(s,1)];
+}
 let DAYS=[];
 const DAYN=['neděle','pondělí','úterý','středa','čtvrtek','pátek','sobota'];
 const SHORT={5:'Pá',6:'So',0:'Ne'};
@@ -234,12 +244,13 @@ const dn=d=>DAYN[new Date(d+'T12:00').getDay()];
 const fd=d=>{const x=new Date(d+'T12:00');return `${x.getDate()}. ${x.getMonth()+1}.`};
 const mins=t=>{const[h,m]=t.split(':');return h*60+ +m};
 
-let players=[],lineups={},loaded=false,delArm=null,L=[],editing=null,pending=0,lastErr=0;
+let players=[],lineups={},cars={},loaded=false,delArm=null,L=[],editing=null,pending=0,lastErr=0;
 const nick=p=>p.nick||String(p.name).split(' ')[0];
 const st=(p,m)=>{const a=p.a||{};const v=a[m.id]??a[m.date]??'';return v==='u'?'':v};
 const el=(p,t)=>Array.isArray(p.el)&&p.el.includes(t);
 const can=(p,m)=>{const s=st(p,m);return s==='y'||s==='m'};
 const byStr=(a,b)=>(b.str||0)-(a.str||0);
+const adult=p=>p.born>0&&new Date().getFullYear()-p.born>=18;
 const pById=id=>players.find(p=>p.id===id);
 
 function weekMatches(){return M.filter(m=>DAYS.includes(m.date))}
@@ -309,21 +320,30 @@ function editForm(r){
   const sel=(i,v)=>`<select data-i="${i}" aria-label="${i<4?'Hráč '+(i+1):'Náhradník '+(i-3)}"><option value="">–</option>${elig.map(p=>`<option value="${esc(p.id)}"${p.id===v?' selected':''}>${esc(nick(p))} · ${esc(p.str||'')} · ${avTxt(p,m)}</option>`).join('')}</select>`;
   return `<div class="ed" data-mid="${esc(m.id)}">${[0,1,2,3].map(i=>`<label>Hráč ${i+1}${sel(i,cur[i])}</label>`).join('')}<div class="sep"></div>${[4,5].map(i=>`<label>Náhradník ${i-3}${sel(i,cur[i])}</label>`).join('')}<div class="err" id="edErr"></div><div class="bt"><button class="btn" data-a="save">Uložit sestavu</button><button class="btn g" data-a="cancel">Zrušit</button></div></div>`;
 }
+function carForm(r,drv){
+  const m=r.m,inL=new Set(r.line.map(x=>x.p.id));
+  const ok=players.filter(p=>adult(p)).sort((a,b)=>(inL.has(b.id)-inL.has(a.id))||(can(b,m)-can(a,m))||byStr(a,b));
+  const sel=(i,v)=>`<select data-c="${i}" aria-label="Řidič ${i+1}"><option value="">–</option>${ok.map(p=>`<option value="${esc(p.id)}"${p.id===v?' selected':''}>${esc(nick(p))}${inL.has(p.id)?' · hraje':can(p,m)?' · může':''}</option>`).join('')}</select>`;
+  return `<div class="ed" data-mid="${esc(m.id)}"><label>Řidič 1${sel(0,drv[0]?.id)}</label><label>Řidič 2${sel(1,drv[1]?.id)}</label><div class="hint" style="margin:0">Jen hráči od 18 let. Druhé auto jen když je potřeba.</div><div class="bt"><button class="btn" data-a="carsave">Uložit</button><button class="btn g" data-a="cancel">Zrušit</button></div></div>`;
+}
 function renderCards(){
   L=build();
   $('cards').innerHTML=L.map(r=>{
     const m=r.m;
     const top=`<div class="hd"><h3><span class="t">${m.team}</span>${dn(m.date)} ${esc(m.time)}</h3>${editing===m.id?'':`<button class="mini" data-a="edit" data-mid="${esc(m.id)}">Upravit</button>`}</div><div class="vs">${m.home?'Doma':'Venku'} · ${esc(m.opp)}${r.manual?' · <span class="badge">sestavu určil kapitán</span>':''}</div>`;
     if(editing===m.id)return `<div class="card">${top}${editForm(r)}</div>`;
+    const drv=((cars[m.id]||{}).drivers||[]).map(pById).filter(Boolean);
+    const carRow=m.home?'':(editing==='car:'+m.id?carForm(r,drv):`<div class="car"><span>Auto: ${drv.length?`<b>${drv.map(p=>esc(nick(p))).join(', ')}</b>`:'<em>zatím nikdo</em>'}</span><button class="mini" data-a="car" data-mid="${esc(m.id)}">${drv.length?'Změnit':'Vezmu auto'}</button></div>`);
     const li=r.line.map(x=>{const s=st(x.p,m);return `<li>${esc(nick(x.p))}${s==='n'?' <span class="tag x">nemůže</span>':x.q?' <span class="tag q">neodpověděl</span>':''}${x.dbl?' <span class="tag">hraje 2×</span>':''}<span class="s">${esc(x.p.str||'')}</span></li>`});
     while(li.length<4)li.push('<li class="gap">chybí hráč</li>');
-    return `<div class="card">${top}<ol>${li.join('')}</ol><div class="subs">Náhradníci: <b>${r.subs.length?r.subs.map(p=>esc(nick(p))).join(', '):'–'}</b></div>${r.manual?`<div class="act" style="margin-top:10px"><button class="mini" data-a="auto" data-mid="${esc(m.id)}">Vrátit na automatický návrh</button></div>`:''}</div>`;
+    return `<div class="card">${top}<ol>${li.join('')}</ol><div class="subs">Náhradníci: <b>${r.subs.length?r.subs.map(p=>esc(nick(p))).join(', '):'–'}</b></div>${carRow}${r.manual?`<div class="act" style="margin-top:10px"><button class="mini" data-a="auto" data-mid="${esc(m.id)}">Vrátit na automatický návrh</button></div>`:''}</div>`;
   }).join('')||'<div class="empty">Tento víkend se nehraje.</div>';
   $('msg').value=message();
 }
 function message(){
   const nm=l=>l.length?l.map(x=>nick(x.p)+(x.q?' (?)':'')).join(', '):'–';
-  const lines=L.map(r=>`*${r.m.team} ${dn(r.m.date)} ${r.m.time}* (${r.m.home?'doma':'venku'}, ${r.m.opp}): ${nm(r.line)}${r.subs.length?` (náhradník: ${r.subs.map(nick).join(', ')})`:''}`);
+  const auto=m=>{if(m.home)return '';const d=((cars[m.id]||{}).drivers||[]).map(pById).filter(Boolean);return d.length?` – auto: ${d.map(nick).join(', ')}`:' – auto: zatím nikdo';};
+  const lines=L.map(r=>`*${r.m.team} ${dn(r.m.date)} ${r.m.time}* (${r.m.home?'doma':'venku'}, ${r.m.opp}): ${nm(r.line)}${r.subs.length?` (náhradník: ${r.subs.map(nick).join(', ')})`:''}${auto(r.m)}`);
   const teams=[...new Set(L.map(r=>r.m.team))].sort();
   const first=L.length?L[0].m.date:DAYS[1];
   return `Sestavy na víkend ${fd(first)}–${fd(DAYS[2])}\nKdo ví, že nemůže, pište ${teams.map(t=>`za ${t} ${CAPT[t]}`).join(', ')}.\n\n${lines.join('\n')}`;
@@ -345,7 +365,9 @@ function note(t){$('note').textContent=t}
 function apply(j){
   players=(j.players||[]).map(x=>({...x,a:{...(x.a||{})},el:[...(x.el||[])]}));
   lineups={...(j.lineups||{})};
-  if(j.strAt){const d=new Date(j.strAt);if(!isNaN(d))$('capt').textContent=`Soupisky a rozpis zápasů ze STISu k 8. 12. 2026. STR se každé ráno samo aktualizuje ze STISu, naposledy ${d.getDate()}. ${d.getMonth()+1}. v ${pad(d.getHours())}:${pad(d.getMinutes())}.`}
+  cars={...(j.cars||{})};
+  if(!editing)setMatches(j.matches);
+  if(j.strAt){const d=new Date(j.strAt);if(!isNaN(d))$('capt').textContent=`Soupisky ze STISu k 8. 12. 2026. STR i rozpis zápasů se každé ráno samy aktualizují ze STISu, naposledy ${d.getDate()}. ${d.getMonth()+1}. v ${pad(d.getHours())}:${pad(d.getMinutes())}.`}
   loaded=true;
   if(editing)return;// neruš kapitána uprostřed úprav
   render();
@@ -398,6 +420,8 @@ $('cards').addEventListener('click',e=>{
   const b=e.target.closest('button[data-a]');if(!b)return;
   const a=b.dataset.a;
   if(a==='edit'){editing=b.dataset.mid;renderCards();return}
+  if(a==='car'){editing='car:'+b.dataset.mid;renderCards();return}
+  if(a==='carsave'){const ed=b.closest('.ed'),mid=ed.dataset.mid;const drivers=[...new Set([...ed.querySelectorAll('select')].map(s=>s.value).filter(Boolean))];if(drivers.length)cars[mid]={drivers};else delete cars[mid];editing=null;render();post({op:'car',mid,drivers});return}
   if(a==='cancel'){editing=null;render();return}
   if(a==='auto'){const mid=b.dataset.mid;delete lineups[mid];render();post({op:'lineup',mid,clear:true});return}
   if(a==='save'){
