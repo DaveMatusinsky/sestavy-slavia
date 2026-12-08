@@ -72,9 +72,8 @@ h2{font-size:32px;margin-bottom:6px}
 .pl:disabled{opacity:.25;cursor:default}
 .pl[data-s=y]{background:var(--blue);border:2px solid var(--blue);color:#fff}
 .pl[data-s=n]{border:2px solid var(--red);color:var(--red);text-decoration:line-through}
-.pl.in{border:4px solid #fff!important;box-shadow:0 0 0 2px var(--blue),0 0 12px rgba(255,255,255,.55);color:#fff}
-.pl.in[data-s=y]{background:var(--blue)}
-.pl.in:not([data-s=y]){border-style:dashed!important;box-shadow:0 0 0 2px var(--blue)}
+.pl[data-s=m]{background:var(--blue);border:4px solid #fff;box-shadow:0 0 0 2px var(--blue),0 0 12px rgba(255,255,255,.55);color:#fff}
+.pl.in:not([data-s=m]){border:3px dashed #fff!important;box-shadow:0 0 0 2px var(--blue);color:#fff}
 .leg{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--mut);margin:-6px 0 14px;align-items:center}
 .leg span{display:inline-flex;align-items:center;gap:8px}
 .leg i{display:inline-block;width:22px;height:16px;border-radius:5px;border:2px dashed var(--line)}
@@ -88,8 +87,8 @@ h2{font-size:32px;margin-bottom:6px}
 <div class="wrap grid">
   <section aria-labelledby="hAv">
     <h2 id="hAv">Kdo může</h2>
-    <p class="hint">Najdi své jméno a ťukni na každý zápas zvlášť (den a čas). Přepíná se: nevím → můžu → nemůžu. Číslo je STR, písmena soupisky.</p>
-    <div class="leg"><span><i></i>nevím</span><span><i class="y"></i>můžu, zatím náhradník</span><span><i class="in"></i>hraju v základní sestavě</span><span><i class="inq"></i>v sestavě, ale ještě nepotvrdil</span><span><i class="n"></i>nemůžu</span></div>
+    <p class="hint">Najdi své jméno a ťukni na každý zápas zvlášť (den a čas). Přepíná se: nevím → náhradník → základ → nemůžu. Číslo je STR, písmena soupisky.</p>
+    <div class="leg"><span><i></i>nevím</span><span><i class="y"></i>můžu jako náhradník</span><span><i class="in"></i>hraju v základu</span><span><i class="inq"></i>doplněn do sestavy (volné místo)</span><span><i class="n"></i>nemůžu</span></div>
     <div class="list" id="avail"><div class="empty">Načítám soupisku…</div></div>
   </section>
 
@@ -229,6 +228,7 @@ let players=[],lineups={},loaded=false,delArm=null,L=[],editing=null,pending=0,l
 const nick=p=>p.nick||String(p.name).split(' ')[0];
 const st=(p,m)=>{const a=p.a||{};const v=a[m.id]??a[m.date]??'';return v==='u'?'':v};
 const el=(p,t)=>Array.isArray(p.el)&&p.el.includes(t);
+const can=(p,m)=>{const s=st(p,m);return s==='y'||s==='m'};
 const byStr=(a,b)=>(b.str||0)-(a.str||0);
 const pById=id=>players.find(p=>p.id===id);
 
@@ -244,14 +244,14 @@ function build(){
   for(const m of ms){const lu=lineups[m.id];if(!lu)continue;
     const line=(lu.main||[]).map(pById).filter(Boolean);
     line.forEach(p=>mark(p,m));
-    res[m.id]={m,manual:true,line:line.map(p=>({p,q:st(p,m)!=='y'})),subs:(lu.subs||[]).map(pById).filter(Boolean)};
+    res[m.id]={m,manual:true,line:line.map(p=>({p,q:!can(p,m)})),subs:(lu.subs||[]).map(pById).filter(Boolean)};
   }
   // 2) automatický návrh: A, pak B, pak C
   for(const m of [...ms].sort((a,b)=>PRIO[a.team]-PRIO[b.team]||a.date.localeCompare(b.date)||mins(a.time)-mins(b.time))){
     if(res[m.id])continue;
     const pool=players.filter(p=>el(p,m.team)&&!clash(p,m)).sort(byStr);
     const line=[];
-    for(const [want,allowBusy] of [['y',false],['y',true],['',false]])
+    for(const [want,allowBusy] of [['m',false],['m',true],['y',false],['y',true],['',false]])
       for(const p of pool){if(line.length>=4)break;if(line.some(x=>x.p===p)||st(p,m)!==want||(!allowBusy&&plays(p,m)))continue;line.push({p,q:want===''})}
     line.sort((a,b)=>byStr(a.p,b.p));line.forEach(x=>mark(x.p,m));
     res[m.id]={m,manual:false,line};
@@ -260,7 +260,7 @@ function build(){
     r.line.forEach(x=>x.dbl=plays(x.p,r.m));
     if(r.manual)continue;
     const inL=new Set(r.line.map(x=>x.p));
-    const c=players.filter(p=>el(p,r.m.team)&&!inL.has(p)&&st(p,r.m)==='y').sort(byStr);
+    const c=players.filter(p=>el(p,r.m.team)&&!inL.has(p)&&can(p,r.m)).sort(byStr);
     r.subs=[...c.filter(p=>!plays(p,r.m)),...c.filter(p=>plays(p,r.m)&&!clash(p,r.m))].slice(0,2);
   }
   return Object.values(res).sort((a,b)=>a.m.date.localeCompare(b.m.date)||mins(a.m.time)-mins(b.m.time)||PRIO[a.m.team]-PRIO[b.m.team]);
@@ -278,13 +278,13 @@ function renderStats(){
   if(!loaded)return;
   const ms=weekMatches();
   const ans=players.filter(p=>ms.some(m=>el(p,m.team)&&st(p,m))).length;
-  $('stat').innerHTML=`<span><b>${ans}/${players.length}</b>odpovědělo</span>`+playDays().map(d=>`<span><b>${players.filter(p=>ms.some(m=>m.date===d&&el(p,m.team)&&st(p,m)==='y')).length}</b>může v ${{5:'pátek',6:'sobotu',0:'neděli'}[new Date(d+'T12:00').getDay()]}</span>`).join('');
+  $('stat').innerHTML=`<span><b>${ans}/${players.length}</b>odpovědělo</span>`+playDays().map(d=>`<span><b>${players.filter(p=>ms.some(m=>m.date===d&&el(p,m.team)&&can(p,m))).length}</b>může v ${{5:'pátek',6:'sobotu',0:'neděli'}[new Date(d+'T12:00').getDay()]}</span>`).join('');
 }
 function renderAvail(){
   if(!loaded)return;
   const e=$('avail');
   if(!players.length){e.innerHTML='<div class="empty">Soupiska je prázdná. Přidej hráče dole v sekci Soupiska.</div>';return}
-  const lab=v=>v==='y'?'můžu':v==='n'?'nemůžu':'nevím';
+  const lab=v=>v==='m'?'hraju v základu':v==='y'?'náhradník':v==='n'?'nemůžu':'nevím';
   const inMain=new Set();L.forEach(r=>r.line.forEach(x=>inMain.add(x.p.id+'|'+r.m.id)));
   const ms=weekMatches().sort((a,b)=>a.date.localeCompare(b.date)||mins(a.time)-mins(b.time));
   e.style.setProperty('--n',ms.length||1);
@@ -292,7 +292,7 @@ function renderAvail(){
     return `<button class="pl${inn?' in':''}" data-id="${esc(p.id)}" data-m="${esc(m.id)}" data-s="${on?s:''}" ${on?'':'disabled'} aria-label="${esc(nick(p))} ${DAYN[wd]} ${m.time} (${m.team}): ${lab(s)}${inn?', v základní sestavě':''}">${SHORT[wd]}<small>${m.time}</small></button>`};
   e.innerHTML=[...players].sort(byStr).map(p=>`<div class="row"><span class="nm">${esc(nick(p))}<small>${esc(p.str||'')}</small><i>${esc((p.el||[]).join(''))}</i></span>${ms.map(m=>pill(p,m)).join('')}</div>`).join('');
 }
-function avTxt(p,m){const s=st(p,m);return s==='y'?'může':s==='n'?'NEMŮŽE':'neví'}
+function avTxt(p,m){const s=st(p,m);return s==='m'?'základ':s==='y'?'náhradník':s==='n'?'NEMŮŽE':'neví'}
 function editForm(r){
   const m=r.m,elig=players.filter(p=>el(p,m.team)).sort(byStr);
   const cur=[...r.line.map(x=>x.p.id),'','','',''].slice(0,4).concat([...r.subs.map(p=>p.id),'',''].slice(0,2));
@@ -362,7 +362,7 @@ $('avail').addEventListener('click',e=>{
   const b=e.target.closest('.pl');if(!b||b.disabled)return;
   const p=pById(b.dataset.id);if(!p)return;
   const m=M.find(x=>x.id===b.dataset.m);if(!m)return;
-  const cur=st(p,m),nx=cur===''?'y':cur==='y'?'n':'';
+  const cur=st(p,m),nx={'':'y',y:'m',m:'n',n:''}[cur]??'';
   const a={...(p.a||{})};a[m.id]=nx||'u';
   local(p.id,{a});post({op:'avail',id:p.id,date:m.id,v:nx||'u'});
 });
