@@ -153,6 +153,15 @@ summary{padding:16px 18px;font:700 24px "Barlow Condensed",sans-serif;cursor:poi
 @media(max-width:600px){.rr{grid-template-columns:minmax(0,1fr) 72px auto auto auto auto}.rr .full{grid-column:1/-1}}
 .add{display:grid;grid-template-columns:minmax(0,1fr) 100px auto;gap:8px;margin-top:14px}
 .capt{font-size:13px;color:var(--mut);margin-top:12px}
+.pin{position:fixed;inset:0;background:rgba(5,9,30,.6);display:grid;place-items:center;z-index:20;padding:16px}
+.pin[hidden]{display:none}
+.pin form{background:var(--card);color:var(--ink);border-radius:16px;padding:22px;width:min(100%,360px);display:grid;gap:12px;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+.pin h3{font-size:26px}
+.pin p{margin:0;color:var(--mut);font-size:14px}
+.pin input{height:52px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:600 24px Barlow,sans-serif;letter-spacing:.3em;text-align:center;width:100%}
+.pin .err{color:var(--red);font-size:14px;min-height:1em}
+.pin .bt{display:flex;gap:8px}
+.pin .bt .btn{flex:1}
 </style>
 <section class="band" style="padding-top:0">
   <details id="det">
@@ -169,6 +178,8 @@ summary{padding:16px 18px;font:700 24px "Barlow Condensed",sans-serif;cursor:poi
     </div>
   </details>
 </section>
+
+<div class="pin" id="pinBox" hidden><form id="pinF"><h3>Týmový PIN</h3><p>Změny může dělat jen tým. Zadej PIN ze skupiny, mobil si ho zapamatuje.</p><input id="pinIn" inputmode="numeric" autocomplete="off" maxlength="10" aria-label="PIN"><div class="err" id="pinErr"></div><div class="bt"><button class="btn" type="submit">Potvrdit</button><button class="btn g" type="button" id="pinX">Zrušit</button></div></form></div>
 
 <script>
 {
@@ -339,11 +350,28 @@ function apply(j){
   if(editing)return;// neruš kapitána uprostřed úprav
   render();
 }
+const PK='slavia-pin';
+const getPin=()=>{try{return localStorage.getItem(PK)||''}catch(e){return memPin}};
+let memPin='',pinNext=null;
+const setPin=v=>{memPin=v;try{v?localStorage.setItem(PK,v):localStorage.removeItem(PK)}catch(e){}};
+function askPin(then,msg){pinNext=then;$('pinErr').textContent=msg||'';$('pinIn').value='';$('pinBox').hidden=false;setTimeout(()=>$('pinIn').focus(),50)}
+$('pinX').addEventListener('click',()=>{$('pinBox').hidden=true;pinNext=null;pull()});
+$('pinF').addEventListener('submit',async e=>{
+  e.preventDefault();const v=$('pinIn').value.trim();if(!v)return;
+  $('pinErr').textContent='Ověřuji…';
+  try{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'check',pin:v})});const j=await r.json();
+    if(!j.ok){$('pinErr').textContent='Špatný PIN, zkus to znovu.';return}
+    setPin(v);$('pinBox').hidden=true;const n=pinNext;pinNext=null;if(n)n();
+  }catch(err){$('pinErr').textContent='Nepodařilo se ověřit, zkontroluj připojení.'}
+});
 async function post(body){
+  if(!getPin()){askPin(()=>post(body));return}
+  body={...body,pin:getPin()};
   pending++;
   try{
     const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});
     const j=await r.json();
+    if(j.pinErr){pending--;setPin('');askPin(()=>post(body),'PIN se změnil, zadej nový.');return}
     if(!j.ok)throw new Error(j.error);
     pending--;if(!pending)apply(j);
     note('Uloženo. Změny vidí všichni s odkazem.');

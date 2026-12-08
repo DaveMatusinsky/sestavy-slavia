@@ -2,6 +2,7 @@
  * Sestavy TJ Slavia – úložiště v Google tabulce.
  * Samostatný projekt Apps Scriptu napojený na tabulku podle ID.
  * Spusť jednou funkci setup() a pak Nasadit → Nové nasazení → Webová aplikace (přístup: Kdokoli).
+ * Týmový PIN je uložený ve vlastnostech skriptu (Nastavení projektu → Vlastnosti skriptu → pin), ne v kódu.
  */
 const SPREADSHEET_ID = '1YwUvfy9kHcgUZ1DZwZdMxAT8B3FEJmdBFnmDlBOCsu0';
 const SHEET = 'hraci';
@@ -138,6 +139,9 @@ function doPost(e) {
   lock.waitLock(10000);
   try {
     const b = JSON.parse(e.postData.contents);
+    const pin = PropertiesService.getScriptProperties().getProperty('pin') || '';
+    if (pin && String(b.pin || '') !== pin) { Utilities.sleep(1500); return json_({ ok: false, pinErr: true, error: 'Špatný PIN' }); }
+    if (b.op === 'check') return json_(state_());
     const sh = sheet_();
     const clean = s => String(s == null ? '' : s).slice(0, 40);
 
