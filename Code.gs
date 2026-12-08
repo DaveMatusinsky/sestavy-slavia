@@ -96,7 +96,40 @@ function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function state_() { return { ok: true, players: readAll_(), lineups: readLineups_() }; }
+function state_() {
+  return { ok: true, players: readAll_(), lineups: readLineups_(), strAt: PropertiesService.getScriptProperties().getProperty('strAt') || '' };
+}
+
+/** Sezóna na STISu: od července nový ročník (2026 = 2026/27). */
+function season_() { const d = new Date(); return d.getMonth() >= 6 ? d.getFullYear() : d.getFullYear() - 1; }
+
+/** Stáhne aktuální STR všech hráčů ze STISu a zapíše změny do tabulky. */
+function updateSTR() {
+  const sh = sheet_();
+  const v = sh.getDataRange().getValues();
+  let changed = 0;
+  for (let i = 1; i < v.length; i++) {
+    const m = String(v[i][0]).match(/^s(\d+)$/);
+    if (!m) continue;
+    try {
+      const url = 'https://stis.ping-pong.cz/hrac-' + m[1] + '/svaz-420707/rocnik-' + season_();
+      const html = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText();
+      const s = html.match(/STR:\s*(?:<[^>]*>\s*)*(\d{3,4})/);
+      if (s && Number(s[1]) !== Number(v[i][3])) { sh.getRange(i + 1, 4).setValue(Number(s[1])); changed++; }
+    } catch (e) { console.log('STR ' + v[i][1] + ': ' + e); }
+    Utilities.sleep(250);
+  }
+  PropertiesService.getScriptProperties().setProperty('strAt', new Date().toISOString());
+  console.log('Změněno STR: ' + changed);
+  return changed;
+}
+
+/** Spusť jednou ručně: nastaví každodenní aktualizaci STR (ráno 5–6 h) a hned ji provede. */
+function installTrigger() {
+  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'updateSTR') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('updateSTR').timeBased().everyDays(1).atHour(5).create();
+  updateSTR();
+}
 
 function doGet() { return json_(state_()); }
 

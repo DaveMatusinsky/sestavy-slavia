@@ -165,7 +165,7 @@ summary{padding:16px 18px;font:700 24px "Barlow Condensed",sans-serif;cursor:poi
         <input id="addS" placeholder="STR" aria-label="STR" inputmode="numeric" maxlength="4">
         <button class="btn" type="submit">Přidat</button>
       </form>
-      <p class="capt">Soupisky, STR a rozpis zápasů ze STISu k 8. 12. 2026.</p>
+      <p class="capt" id="capt">Soupisky a rozpis zápasů ze STISu k 8. 12. 2026. STR se každé ráno samo aktualizuje ze STISu.</p>
     </div>
   </details>
 </section>
@@ -334,6 +334,7 @@ function note(t){$('note').textContent=t}
 function apply(j){
   players=(j.players||[]).map(x=>({...x,a:{...(x.a||{})},el:[...(x.el||[])]}));
   lineups={...(j.lineups||{})};
+  if(j.strAt){const d=new Date(j.strAt);if(!isNaN(d))$('capt').textContent=`Soupisky a rozpis zápasů ze STISu k 8. 12. 2026. STR se každé ráno samo aktualizuje ze STISu, naposledy ${d.getDate()}. ${d.getMonth()+1}. v ${pad(d.getHours())}:${pad(d.getMinutes())}.`}
   loaded=true;
   if(editing)return;// neruš kapitána uprostřed úprav
   render();
