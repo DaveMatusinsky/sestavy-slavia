@@ -71,13 +71,22 @@ h2{font-size:32px;margin-bottom:6px}
 .pl:disabled{opacity:.25;cursor:default}
 .pl[data-s=y]{background:var(--blue);border:2px solid var(--blue);color:#fff}
 .pl[data-s=n]{border:2px solid var(--red);color:var(--red);text-decoration:line-through}
+.pl.in{box-shadow:0 0 0 3px #fff,0 0 0 5px var(--blue)}
+.pl.in:not([data-s=y]){box-shadow:0 0 0 3px #fff,0 0 0 5px var(--red)}
+.leg{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--mut);margin:-6px 0 14px;align-items:center}
+.leg span{display:inline-flex;align-items:center;gap:8px}
+.leg i{display:inline-block;width:22px;height:16px;border-radius:5px;border:2px dashed var(--line)}
+.leg i.y{background:var(--blue);border:2px solid var(--blue)}
+.leg i.in{background:var(--blue);border:2px solid var(--blue);box-shadow:0 0 0 2px #fff,0 0 0 4px var(--blue)}
+.leg i.n{border:2px solid var(--red)}
 .empty{padding:24px 16px;color:var(--mut)}
 </style>
 <main class="band" style="padding-top:clamp(24px,3vw,40px)">
 <div class="wrap grid">
   <section aria-labelledby="hAv">
     <h2 id="hAv">Kdo může</h2>
-    <p class="hint">Najdi své jméno a ťukni na den, kdy se hraje. Přepíná se: nevím → můžu (modrá) → nemůžu (červená). Číslo je STR, písmena soupisky.</p>
+    <p class="hint">Najdi své jméno a ťukni na den, kdy se hraje. Přepíná se: nevím → můžu → nemůžu. Číslo je STR, písmena soupisky.</p>
+    <div class="leg"><span><i></i>nevím</span><span><i class="y"></i>můžu, zatím náhradník</span><span><i class="in"></i>hraju v základní sestavě</span><span><i class="n"></i>nemůžu</span></div>
     <div class="list" id="avail"><div class="empty">Načítám soupisku…</div></div>
   </section>
 
@@ -273,8 +282,9 @@ function renderAvail(){
   const e=$('avail');
   if(!players.length){e.innerHTML='<div class="empty">Soupiska je prázdná. Přidej hráče dole v sekci Soupiska.</div>';return}
   const lab=v=>v==='y'?'můžu':v==='n'?'nemůžu':'nevím';
-  const pill=(p,d)=>{const s=st(p,d),wd=new Date(d+'T12:00').getDay(),on=M.some(m=>m.date===d&&el(p,m.team));
-    return `<button class="pl" data-id="${esc(p.id)}" data-d="${d}" data-s="${s}" ${on?'':'disabled'} aria-label="${esc(nick(p))} ${DAYN[wd]}: ${lab(s)}">${SHORT[wd]}</button>`};
+  const inMain=new Set();L.forEach(r=>r.line.forEach(x=>inMain.add(x.p.id+'|'+r.m.date)));
+  const pill=(p,d)=>{const s=st(p,d),wd=new Date(d+'T12:00').getDay(),on=M.some(m=>m.date===d&&el(p,m.team)),inn=inMain.has(p.id+'|'+d);
+    return `<button class="pl${inn?' in':''}" data-id="${esc(p.id)}" data-d="${d}" data-s="${s}" ${on?'':'disabled'} aria-label="${esc(nick(p))} ${DAYN[wd]}: ${lab(s)}${inn?', v základní sestavě':''}">${SHORT[wd]}</button>`};
   e.innerHTML=[...players].sort(byStr).map(p=>`<div class="row"><span class="nm">${esc(nick(p))}<small>${esc(p.str||'')}</small><i>${esc((p.el||[]).join(''))}</i></span>${DAYS.map(d=>pill(p,d)).join('')}</div>`).join('');
 }
 function avTxt(p,d){const s=st(p,d);return s==='y'?'může':s==='n'?'NEMŮŽE':'neví'}
@@ -314,7 +324,7 @@ function renderRoster(){
     <button class="ib del${delArm===p.id?' sure':''}" data-k="del" aria-label="Odebrat">${delArm===p.id?'Opravdu?':'×'}</button></div>`}).join('');
 }
 function setWeek(){const s=WEEKS[wi];DAYS=[shift(s,-1),s,shift(s,1)];editing=null}
-function render(){renderHead();renderStats();renderAvail();renderCards();renderRoster()}
+function render(){renderHead();renderStats();renderCards();renderAvail();renderRoster()}
 function note(t){$('note').textContent=t}
 
 function apply(j){
