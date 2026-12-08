@@ -6,6 +6,7 @@
 const SPREADSHEET_ID = '1YwUvfy9kHcgUZ1DZwZdMxAT8B3FEJmdBFnmDlBOCsu0';
 const SHEET = 'hraci';
 const COLS = ['id', 'name', 'nick', 'str', 'el', 'a'];
+const LSHEET = 'sestavy';
 
 const SEED = [
   ['s37960', 'Brázdil Jiří', '', 1808, 'A'],
@@ -35,6 +36,42 @@ function setup() {
   sh.setFrozenRows(1);
 }
 
+/** Spusť jednou ručně: doplní tým C (soupiska OP1 ze STISu). */
+function addTeamC() {
+  const sh = sheet_();
+  const v = sh.getDataRange().getValues();
+  const C = ['s54868', 's52025', 's74214', 's62785', 's81623', 's72841'];
+  for (let i = 1; i < v.length; i++) {
+    if (C.indexOf(String(v[i][0])) >= 0) {
+      const el = String(v[i][4] || '').split(',').filter(Boolean);
+      if (el.indexOf('C') < 0) { el.push('C'); sh.getRange(i + 1, 5).setValue(el.sort().join(',')); }
+    }
+  }
+  const ids = v.map(r => String(r[0]));
+  [
+    ['s72839', 'Gabrhelík Lukáš', 1122], ['s82201', 'Mazánková Karolína', 988],
+    ['s91454', 'Krejčířová Vanesa', 901], ['s89593', 'Havela Josef', 873],
+    ['s82400', 'Malý Petr', 871], ['s89758', 'Zlámal Martin', 729],
+    ['s91767', 'Stašok Vladimír', 716], ['s91468', 'Orságová Ema', 627],
+    ['s91768', 'Navrátil Tobiáš', 604]
+  ].forEach(r => { if (ids.indexOf(r[0]) < 0) sh.appendRow([r[0], r[1], '', r[2], 'C', '{}']); });
+  lsheet_();
+}
+
+function lsheet_() {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  let sh = ss.getSheetByName(LSHEET);
+  if (!sh) { sh = ss.insertSheet(LSHEET); sh.appendRow(['zapas', 'sestava', 'zmeneno']); sh.setFrozenRows(1); }
+  return sh;
+}
+
+function readLineups_() {
+  const v = lsheet_().getDataRange().getValues();
+  const o = {};
+  v.slice(1).forEach(r => { if (r[0]) o[String(r[0])] = parseJson_(r[1]); });
+  return o;
+}
+
 function sheet_() { return SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET); }
 
 function readAll_() {
@@ -59,7 +96,9 @@ function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function doGet() { return json_({ ok: true, players: readAll_() }); }
+function state_() { return { ok: true, players: readAll_(), lineups: readLineups_() }; }
+
+function doGet() { return json_(state_()); }
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -80,14 +119,26 @@ function doPost(e) {
       const r = rowOf_(b.id); if (r < 0) throw new Error('Hráč nenalezen');
       if ('nick' in b) sh.getRange(r, 3).setValue(clean(b.nick));
       if ('str' in b) sh.getRange(r, 4).setValue(Math.max(0, Math.min(4000, Number(b.str) || 0)));
-      if ('el' in b) sh.getRange(r, 5).setValue((b.el || []).filter(x => x === 'A' || x === 'B').join(','));
+      if ('el' in b) sh.getRange(r, 5).setValue((b.el || []).filter(x => x === 'A' || x === 'B' || x === 'C').join(','));
     } else if (b.op === 'add') {
       const id = 'p' + Date.now().toString(36);
-      sh.appendRow([id, clean(b.name), '', Math.max(0, Math.min(4000, Number(b.str) || 1000)), 'B', '{}']);
+      sh.appendRow([id, clean(b.name), '', Math.max(0, Math.min(4000, Number(b.str) || 1000)), 'C', '{}']);
+    } else if (b.op === 'lineup') {
+      if (!/^[ABC]-\d{4}-\d{2}-\d{2}-\d{2}:\d{2}$/.test(b.mid)) throw new Error('Špatný zápas');
+      const ls = lsheet_();
+      const mids = ls.getDataRange().getValues().map(r => String(r[0]));
+      const row = mids.indexOf(b.mid) + 1;
+      if (b.clear) { if (row > 1) ls.deleteRow(row); }
+      else {
+        const ok = a => (a || []).map(String).filter(x => /^[\w-]{1,20}$/.test(x)).slice(0, 6);
+        const val = JSON.stringify({ main: ok(b.main).slice(0, 4), subs: ok(b.subs).slice(0, 2) });
+        if (row > 1) ls.getRange(row, 2, 1, 2).setValues([[val, new Date()]]);
+        else ls.appendRow([b.mid, val, new Date()]);
+      }
     } else if (b.op === 'del') {
       const r = rowOf_(b.id); if (r > 0) sh.deleteRow(r);
     }
-    return json_({ ok: true, players: readAll_() });
+    return json_(state_());
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
   } finally {
