@@ -193,6 +193,7 @@ function doPost(e) {
       if ('nick' in b) sh.getRange(r, 3).setValue(clean(b.nick));
       if ('str' in b) sh.getRange(r, 4).setValue(Math.max(0, Math.min(4000, Number(b.str) || 0)));
       if ('el' in b) sh.getRange(r, 5).setValue((b.el || []).filter(x => x === 'A' || x === 'B' || x === 'C').join(','));
+      if ('born' in b) { if (sh.getRange(1, 7).getValue() !== 'born') sh.getRange(1, 7).setValue('born'); sh.getRange(r, 7).setValue(Math.max(0, Math.min(2100, Number(b.born) || 0))); }
     } else if (b.op === 'add') {
       const id = 'p' + Date.now().toString(36);
       sh.appendRow([id, clean(b.name), '', Math.max(0, Math.min(4000, Number(b.str) || 1000)), 'C', '{}']);
@@ -208,6 +209,12 @@ function doPost(e) {
         if (row > 1) ls.getRange(row, 2, 1, 2).setValues([[val, new Date()]]);
         else ls.appendRow([b.mid, val, new Date()]);
       }
+    } else if (b.op === 'setMatches') {
+      const ok = (b.matches || []).filter(m => Array.isArray(m) && /^[ABC]$/.test(m[0]) && /^\d{4}-\d{2}-\d{2}$/.test(m[1]) && /^\d{2}:\d{2}$/.test(m[2])).map(m => [m[0], m[1], m[2], String(m[3] || '').slice(0, 60), m[4] ? 1 : 0]);
+      if (!ok.length) throw new Error('Prázdný rozpis');
+      const P = PropertiesService.getScriptProperties();
+      P.setProperty('matches', JSON.stringify(ok));
+      P.setProperty('strAt', new Date().toISOString());
     } else if (b.op === 'car') {
       if (!/^[ABC]-\d{4}-\d{2}-\d{2}-\d{2}:\d{2}$/.test(b.mid)) throw new Error('Špatný zápas');
       const cs = lsheet_(CSHEET);
