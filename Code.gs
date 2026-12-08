@@ -111,9 +111,9 @@ function doPost(e) {
     if (b.op === 'avail') {
       // jen jeden den jednoho hráče – souběžné odpovědi se nepřepisují
       const r = rowOf_(b.id); if (r < 0) throw new Error('Hráč nenalezen');
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date)) throw new Error('Špatné datum');
+      if (!/^(\d{4}-\d{2}-\d{2}|[ABC]-\d{4}-\d{2}-\d{2}-\d{2}:\d{2})$/.test(b.date)) throw new Error('Špatný zápas');
       const a = parseJson_(sh.getRange(r, 6).getValue());
-      if (b.v === 'y' || b.v === 'n') a[b.date] = b.v; else delete a[b.date];
+      if (b.v === 'y' || b.v === 'n' || b.v === 'u') a[b.date] = b.v; else delete a[b.date];
       sh.getRange(r, 6).setValue(JSON.stringify(a));
     } else if (b.op === 'edit') {
       const r = rowOf_(b.id); if (r < 0) throw new Error('Hráč nenalezen');
