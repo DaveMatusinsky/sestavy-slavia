@@ -1,236 +1,510 @@
 /**
- * Sestavy TJ Slavia – úložiště v Google tabulce.
- * Samostatný projekt Apps Scriptu napojený na tabulku podle ID.
- * Spusť jednou funkci setup() a pak Nasadit → Nové nasazení → Webová aplikace (přístup: Kdokoli).
- * Týmový PIN je uložený ve vlastnostech skriptu (Nastavení projektu → Vlastnosti skriptu → pin), ne v kódu.
+ * Sestavy TJ Slavia Kroměříž – backend v Google Apps Scriptu nad Google tabulkou.
+ *
+ * Přihlášení: každý hráč má osobní odkaz s tokenem (sloupec token v listu hraci).
+ * Bez platného tokenu skript nevrací žádná data.
+ * Role: hráč (odpovídá za sebe), vedoucí družstva (sestavy svého družstva, odpovědi za hráče),
+ * správce (vedoucí, odkazy, přezdívky, soupisky). Vedoucí a správci jsou ve vlastnostech skriptu
+ * (captains, admins). Klíč pro synchronizaci se STISem je ve vlastnosti syncKey, ne v kódu.
+ *
+ * Nasazení: jednou spusť migrate() (převede stará data a vytvoří odkazy) a installTriggers()
+ * (hodinová kontrola uzávěrek a upozornění), pak Implementovat → Spravovat implementace → Nová verze.
  */
 const SPREADSHEET_ID = '1YwUvfy9kHcgUZ1DZwZdMxAT8B3FEJmdBFnmDlBOCsu0';
-const SHEET = 'hraci';
-const COLS = ['id', 'name', 'nick', 'str', 'el', 'a'];
-const LSHEET = 'sestavy';
-const CSHEET = 'auta';
-const TEAMS = { 'Divize': 'A', 'KS I.tř.': 'B', 'OP1': 'C' };
+const TZ = 'Europe/Prague';
+const DEADLINE_H = 24;          // uzávěrka odpovědí: hodin před začátkem zápasu
+const TEAMS = ['A', 'B', 'C'];
+const PCOLS = ['id', 'name', 'nick', 'str', 'el', 'a', 'born', 'token', 'email', 'active', 'odp'];
+const MCOLS = ['id', 'team', 'date', 'time', 'opp', 'home', 'stis', 'moved', 'gone', 'played'];
+const LCOLS = ['mid', 'data', 'at'];
+const CCOLS = ['mid', 'drivers', 'at'];
+const HCOLS = ['at', 'by', 'typ', 'mid', 'pid', 'z', 'na'];
+const S = { P: 'hraci', M: 'zapasy', L: 'sestavy2', C: 'auta2', H: 'historie' };
 
-const SEED = [
-  ['s37960', 'Brázdil Jiří', '', 1808, 'A'],
-  ['s31753', 'Dohnal Matěj', 'Dohny', 1776, 'A'],
-  ['s67998', 'Majtner Jan', 'Majty', 1709, 'A'],
-  ['s75440', 'Váňa Štěpán', 'Štěpa', 1663, 'A,B'],
-  ['s37952', 'Matula Jaroslav', 'Jaryn', 1661, 'A,B'],
-  ['s62352', 'Konečný Vojtěch', '', 1621, 'A'],
-  ['s72838', 'Daněk Filip', '', 1589, 'A,B'],
-  ['s54868', 'Surýnek Tomáš', 'Surda', 1549, 'A,B'],
-  ['s6334', 'Zuzaňák Jiří', '', 1489, 'A,B'],
-  ['s74214', 'Matušínský David', 'Matuš', 1447, 'A,B'],
-  ['s52025', 'Fojtík Vojtěch', 'Fojt', 1437, 'A,B'],
-  ['s62785', 'Štěpán Radim', 'Radim', 1411, 'A,B'],
-  ['s81623', 'Mazánek Jakub', '', 1120, 'B'],
-  ['s72841', 'Kozelský David', '', 1098, 'B']
-];
+/* ---------- pomocné ---------- */
+const J = (s, d) => { try { const v = JSON.parse(s); return v == null ? d : v; } catch (e) { return d; } };
+const props_ = () => PropertiesService.getScriptProperties();
+const ss_ = () => SpreadsheetApp.openById(SPREADSHEET_ID);
+const json_ = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+const clean_ = (s, n) => String(s == null ? '' : s).replace(/[\u0000-\u001f]/g, '').trim().slice(0, n || 40);
+const newId_ = p => p + Utilities.getUuid().replace(/-/g, '').slice(0, 10);
+const newToken_ = () => (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 24);
+const normOpp_ = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+const cellStr_ = (v, fmt) => v instanceof Date ? Utilities.formatDate(v, TZ, fmt) : String(v == null ? '' : v);
 
-/** Spusť jednou ručně: založí list a nahraje soupisku. */
-function setup() {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const sh = ss.getSheetByName(SHEET) || ss.insertSheet(SHEET);
-  if (sh.getLastRow() > 1) return;
-  sh.clear();
-  sh.appendRow(COLS);
-  SEED.forEach(r => sh.appendRow([r[0], r[1], r[2], r[3], r[4], '{}']));
-  sh.setFrozenRows(1);
-}
-
-/** Spusť jednou ručně: doplní tým C (soupiska OP1 ze STISu). */
-function addTeamC() {
-  const sh = sheet_();
-  const v = sh.getDataRange().getValues();
-  const C = ['s54868', 's52025', 's74214', 's62785', 's81623', 's72841'];
-  for (let i = 1; i < v.length; i++) {
-    if (C.indexOf(String(v[i][0])) >= 0) {
-      const el = String(v[i][4] || '').split(',').filter(Boolean);
-      if (el.indexOf('C') < 0) { el.push('C'); sh.getRange(i + 1, 5).setValue(el.sort().join(',')); }
-    }
+function sheet_(name, cols, text) {
+  let s = ss_().getSheetByName(name);
+  if (!s) {
+    s = ss_().insertSheet(name);
+    if (text) s.getRange(1, 1, 1000, cols.length).setNumberFormat('@');
+    s.appendRow(cols); s.setFrozenRows(1);
   }
-  const ids = v.map(r => String(r[0]));
-  [
-    ['s72839', 'Gabrhelík Lukáš', 1122], ['s82201', 'Mazánková Karolína', 988],
-    ['s91454', 'Krejčířová Vanesa', 901], ['s89593', 'Havela Josef', 873],
-    ['s82400', 'Malý Petr', 871], ['s89758', 'Zlámal Martin', 729],
-    ['s91767', 'Stašok Vladimír', 716], ['s91468', 'Orságová Ema', 627],
-    ['s91768', 'Navrátil Tobiáš', 604]
-  ].forEach(r => { if (ids.indexOf(r[0]) < 0) sh.appendRow([r[0], r[1], '', r[2], 'C', '{}']); });
-  lsheet_();
+  return s;
 }
 
-function lsheet_(name) {
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  name = name || LSHEET;
-  let sh = ss.getSheetByName(name);
-  if (!sh) { sh = ss.insertSheet(name); sh.appendRow(['zapas', name === CSHEET ? 'ridici' : 'sestava', 'zmeneno']); sh.setFrozenRows(1); }
-  return sh;
+/** Načte list jako pole objektů; chybějící sloupce doplní do hlavičky. */
+function table_(name, cols, text) {
+  const s = sheet_(name, cols, text);
+  const v = s.getDataRange().getValues();
+  const head = (v[0] || []).map(String);
+  cols.forEach(c => { if (head.indexOf(c) < 0) { s.getRange(1, head.length + 1).setValue(c); head.push(c); } });
+  const rows = [];
+  v.slice(1).forEach((r, i) => {
+    if (r[0] === '' || r[0] == null) return;
+    const o = { _r: i + 2 }; head.forEach((h, j) => o[h] = r[j] === undefined ? '' : r[j]); rows.push(o);
+  });
+  return {
+    s, head, rows,
+    set(o, k, val) { s.getRange(o._r, head.indexOf(k) + 1).setValue(val); o[k] = val; },
+    add(o) {
+      const vals = head.map(h => o[h] == null ? '' : o[h]);
+      s.appendRow(vals);
+      const n = { _r: s.getLastRow() }; head.forEach((h, j) => n[h] = vals[j]); rows.push(n); return n;
+    },
+    del(o) {
+      s.deleteRow(o._r);
+      rows.splice(rows.indexOf(o), 1); rows.forEach(x => { if (x._r > o._r) x._r--; });
+    }
+  };
 }
 
-function readLineups_(name) {
-  const v = lsheet_(name).getDataRange().getValues();
-  const o = {};
-  v.slice(1).forEach(r => { if (r[0]) o[String(r[0])] = parseJson_(r[1]); });
-  return o;
+function cfg_() {
+  const P = props_();
+  return { captains: J(P.getProperty('captains'), {}), admins: J(P.getProperty('admins'), []) };
 }
+function season_() { const d = new Date(); return Number(props_().getProperty('season')) || (d.getMonth() >= 6 ? d.getFullYear() : d.getFullYear() - 1); }
+function start_(m) { return Utilities.parseDate(m.date + ' ' + m.time, TZ, 'yyyy-MM-dd HH:mm').getTime(); }
+function deadline_(m) { return start_(m) - DEADLINE_H * 3600000; }
+function canDrive_(p) { const b = Number(p.born) || 0; return b > 0 && new Date().getFullYear() - b >= 18; }
+function el_(p) { return String(p.el || '').split(',').map(x => x.trim()).filter(Boolean); }
 
-function sheet_() { return SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(SHEET); }
-
-function readAll_() {
-  const v = sheet_().getDataRange().getValues();
-  return v.slice(1).filter(r => r[0]).map(r => ({
-    id: String(r[0]), name: String(r[1]), nick: String(r[2] || ''),
-    str: Number(r[3]) || 0,
-    el: String(r[4] || '').split(',').map(s => s.trim()).filter(Boolean),
-    a: parseJson_(r[5]),
-    born: Number(r[6]) || 0
+function matchesOf_(T) {
+  return T.rows.map(r => ({
+    _o: r, id: String(r.id), team: String(r.team), date: cellStr_(r.date, 'yyyy-MM-dd'), time: cellStr_(r.time, 'HH:mm'),
+    opp: String(r.opp), home: Number(r.home) ? 1 : 0, stis: String(r.stis || ''), moved: Number(r.moved) || 0,
+    gone: String(r.gone) === '1', played: J(r.played, null)
   }));
 }
 
-function parseJson_(s) { try { return JSON.parse(s || '{}') || {}; } catch (e) { return {}; } }
-
-function rowOf_(id) {
-  const ids = sheet_().getRange(1, 1, sheet_().getLastRow(), 1).getValues();
-  for (let i = 1; i < ids.length; i++) if (String(ids[i][0]) === String(id)) return i + 1;
-  return -1;
+/** Odpovědi zápasu: id hráče → 'y' | 'n'. */
+function answersFor_(PT, mid) {
+  const o = {};
+  PT.rows.forEach(p => { const a = J(p.odp, {})[mid]; if (a && a.v) o[String(p.id)] = a.v; });
+  return o;
 }
 
-function json_(o) {
-  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
-}
-
-function state_() {
-  const P = PropertiesService.getScriptProperties();
-  let matches = [];
-  try { matches = JSON.parse(P.getProperty('matches') || '[]'); } catch (e) {}
-  return { ok: true, players: readAll_(), lineups: readLineups_(), cars: readLineups_(CSHEET), matches: matches, strAt: P.getProperty('strAt') || '' };
-}
-
-/** Sezóna na STISu: od července nový ročník (2026 = 2026/27). */
-function season_() { const d = new Date(); return d.getMonth() >= 6 ? d.getFullYear() : d.getFullYear() - 1; }
-
-/** Stáhne aktuální STR všech hráčů ze STISu a zapíše změny do tabulky. */
-function updateSTR() {
-  const sh = sheet_();
-  if (sh.getRange(1, 7).getValue() !== 'born') sh.getRange(1, 7).setValue('born');
-  const v = sh.getDataRange().getValues();
-  let changed = 0;
-  for (let i = 1; i < v.length; i++) {
-    const m = String(v[i][0]).match(/^s(\d+)$/);
-    if (!m) continue;
-    try {
-      const url = 'https://stis.ping-pong.cz/hrac-' + m[1] + '/svaz-420707/rocnik-' + season_();
-      const html = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText();
-      const s = html.match(/STR:\s*(?:<[^>]*>\s*)*(\d{3,4})/);
-      if (s && Number(s[1]) !== Number(v[i][3])) { sh.getRange(i + 1, 4).setValue(Number(s[1])); changed++; }
-      const b = html.match(/Rok narození:\s*(?:<[^>]*>\s*)*(\d{4})/);
-      if (b && Number(b[1]) !== Number(v[i][6])) sh.getRange(i + 1, 7).setValue(Number(b[1]));
-    } catch (e) { console.log('STR ' + v[i][1] + ': ' + e); }
-    Utilities.sleep(250);
-  }
-  PropertiesService.getScriptProperties().setProperty('strAt', new Date().toISOString());
-  console.log('Změněno STR: ' + changed);
-  updateSchedule();
-  return changed;
-}
-
-/** Stáhne ze STISu rozpis zápasů družstev A, B a C a uloží ho pro stránku. */
-function updateSchedule() {
-  const url = 'https://stis.ping-pong.cz/los-vse/svaz-420707/rocnik-' + season_() + '/oddil-420707002';
-  const html = UrlFetchApp.fetch(url, { muteHttpExceptions: true }).getContentText();
-  const strip = s => s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-  const out = [];
-  html.split(/<tr[ >]/).forEach(row => {
-    const td = (row.match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).map(strip);
-    if (td.length < 5) return;
-    const team = TEAMS[td[2]];
-    const d = td[1].match(/(\d{2})\.(\d{2})\.(\d{4})\s+(\d{1,2}):(\d{2})/);
-    if (!team || !d) return;
-    const home = /SLAVIA Krom/i.test(td[3]);
-    const opp = home ? td[4] : td[3];
-    out.push([team, d[3] + '-' + d[2] + '-' + d[1], ('0' + d[4]).slice(-2) + ':' + d[5], opp, home ? 1 : 0]);
+/**
+ * Skutečná sestava podle návrhu vedoucího a odpovědí (pravidla 6.1–6.6).
+ * Stejná funkce je i v index.html – při změně upravit obě.
+ */
+function eff_(lu, ans) {
+  const main = [0, 1, 2, 3].map(i => (lu.main || [])[i] || '');
+  const subs = [0, 1].map(i => (lu.subs || [])[i] || '');
+  const used = {};
+  const slots = main.map(p => {
+    if (p && ans[p] !== 'n') return { p: p, for: '' };
+    const s = subs.find(x => x && !used[x] && ans[x] === 'y' && main.indexOf(x) < 0);
+    if (s) { used[s] = 1; return { p: s, for: p }; }
+    return { p: '', for: p };
   });
-  if (out.length) {
-    const P = PropertiesService.getScriptProperties();
-    P.setProperty('matches', JSON.stringify(out));
-    P.setProperty('schedAt', new Date().toISOString());
-  }
-  console.log('Zápasů v rozpisu: ' + out.length);
-  return out.length;
+  return { slots: slots, bench: subs.filter(x => x && !used[x]) };
 }
 
-/** Spusť jednou ručně: nastaví každodenní aktualizaci STR (ráno 5–6 h) a hned ji provede. */
-function installTrigger() {
-  ScriptApp.getProjectTriggers().forEach(t => { if (t.getHandlerFunction() === 'updateSTR') ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('updateSTR').timeBased().everyDays(1).atHour(5).create();
-  updateSTR();
+function log_(H, by, typ, mid, pid, z, na) {
+  H.push([new Date().toISOString(), by || '', typ, mid || '', pid || '', z == null ? '' : String(z), na == null ? '' : String(na)]);
+}
+function flushLog_(H) {
+  if (!H.length) return;
+  const s = sheet_(S.H, HCOLS, true);
+  s.getRange(s.getLastRow() + 1, 1, H.length, HCOLS.length).setValues(H);
+  H.length = 0;
 }
 
-function doGet() { return json_(state_()); }
+/** Přepočítá skutečnou sestavu zápasu a zapíše automatická střídání do historie. */
+function refreshEff_(lu, ans, mid, H, quiet) {
+  if (lu.frozen || !lu.prop) return;
+  const e = eff_(lu.prop, ans).slots, old = lu.eff || [], now = Date.now();
+  lu.eff = e.map((x, i) => {
+    const o = old[i];
+    if (o && o.p === x.p && o.for === x.for) return o;
+    if (!quiet && (x.for || (o && o.for))) log_(H, 'auto', 'stridani', mid, x.p, o ? o.p : '', x.for ? x.p + '>' + x.for : x.p);
+    return { p: x.p, for: x.for, at: now };
+  });
+}
+
+function saveLineup_(LT, mid, lu) {
+  const row = LT.rows.find(r => String(r.mid) === mid);
+  const data = JSON.stringify(lu);
+  if (row) { LT.s.getRange(row._r, 2, 1, 2).setValues([[data, new Date()]]); row.data = data; }
+  else { LT.add({ mid: mid, data: data, at: new Date() }); }
+}
+
+/** Po uzávěrce zmrazí sestavy (automatika se zastaví). */
+function freezeAll_(ctx) {
+  const now = Date.now();
+  ctx.matches.forEach(m => {
+    if (m.gone || now < deadline_(m)) return;
+    const row = ctx.LT.rows.find(r => String(r.mid) === m.id);
+    if (!row) return;
+    const lu = J(row.data, {});
+    if (lu.frozen || !lu.prop) return;
+    const e = eff_(lu.prop, answersFor_(ctx.PT, m.id));
+    lu.final = { main: e.slots.map(s => s.p), for: e.slots.map(s => s.for), subs: e.bench, by: 'uzaverka', at: now };
+    lu.frozen = true;
+    saveLineup_(ctx.LT, m.id, lu);
+    log_(ctx.H, 'auto', 'uzaverka', m.id, '', '', lu.final.main.join(','));
+  });
+}
+
+function ctx_() {
+  const PT = table_(S.P, PCOLS);
+  const MT = table_(S.M, MCOLS, true);
+  return { PT: PT, MT: MT, matches: matchesOf_(MT), LT: table_(S.L, LCOLS), CT: table_(S.C, CCOLS), H: [], cfg: cfg_() };
+}
+
+/* ---------- stav pro stránku ---------- */
+function state_(ctx, me, sync) {
+  const P = props_();
+  const admin = sync || (me && ctx.cfg.admins.indexOf(String(me.id)) >= 0);
+  const answers = {};
+  const players = ctx.PT.rows.map(p => {
+    const id = String(p.id);
+    const odp = J(p.odp, {});
+    Object.keys(odp).forEach(mid => { (answers[mid] = answers[mid] || {})[id] = odp[mid]; });
+    const o = { id: id, name: String(p.name), nick: String(p.nick || ''), str: Number(p.str) || 0, el: el_(p), drive: canDrive_(p), active: String(p.active) !== 'ne' };
+    if (admin) { o.email = String(p.email || ''); o.token = String(p.token || ''); }
+    if (sync) o.born = Number(p.born) || 0;
+    return o;
+  });
+  const lineups = {};
+  ctx.LT.rows.forEach(r => { lineups[String(r.mid)] = J(r.data, {}); });
+  const cars = {};
+  ctx.CT.rows.forEach(r => { cars[String(r.mid)] = J(r.drivers, []); });
+  const hs = sheet_(S.H, HCOLS, true);
+  const n = Math.max(0, hs.getLastRow() - 1);
+  const hist = n ? hs.getRange(Math.max(2, hs.getLastRow() - 799), 1, Math.min(n, 800), HCOLS.length).getValues()
+    .map(r => ({ at: cellStr_(r[0]), by: String(r[1]), typ: String(r[2]), mid: String(r[3]), pid: String(r[4]), z: String(r[5]), na: String(r[6]) })) : [];
+  const caps = ctx.cfg.captains;
+  return {
+    ok: true,
+    me: me ? { id: String(me.id), admin: !!admin, cap: TEAMS.filter(t => caps[t] === String(me.id)) } : { id: '', admin: true, cap: [] },
+    players: players, answers: answers, lineups: lineups, cars: cars, history: hist,
+    matches: ctx.matches.map(m => ({ id: m.id, team: m.team, date: m.date, time: m.time, opp: m.opp, home: m.home, moved: m.moved, gone: m.gone, played: m.played })),
+    captains: caps, admins: ctx.cfg.admins, season: season_(), deadlineH: DEADLINE_H,
+    syncAt: P.getProperty('syncAt') || '', syncReq: P.getProperty('syncReq') || '',
+    syncErr: admin ? (P.getProperty('syncErr') || '') : '', now: Date.now()
+  };
+}
+
+/* ---------- HTTP ---------- */
+function doGet() { return json_({ ok: false, login: true, error: 'Otevři svůj osobní odkaz.' }); }
 
 function doPost(e) {
+  let b;
+  try { b = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'Špatný požadavek' }); }
   const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  lock.waitLock(15000);
   try {
-    const b = JSON.parse(e.postData.contents);
-    const pin = PropertiesService.getScriptProperties().getProperty('pin') || '';
-    if (pin && String(b.pin || '') !== pin) { Utilities.sleep(1500); return json_({ ok: false, pinErr: true, error: 'Špatný PIN' }); }
-    if (b.op === 'check') return json_(state_());
-    const sh = sheet_();
-    const clean = s => String(s == null ? '' : s).slice(0, 40);
-
-    if (b.op === 'avail') {
-      // jen jeden den jednoho hráče – souběžné odpovědi se nepřepisují
-      const r = rowOf_(b.id); if (r < 0) throw new Error('Hráč nenalezen');
-      if (!/^(\d{4}-\d{2}-\d{2}|[ABC]-\d{4}-\d{2}-\d{2}-\d{2}:\d{2})$/.test(b.date)) throw new Error('Špatný zápas');
-      const a = parseJson_(sh.getRange(r, 6).getValue());
-      if (['y', 'n', 'u', 'm'].indexOf(b.v) >= 0) a[b.date] = b.v; else delete a[b.date];
-      sh.getRange(r, 6).setValue(JSON.stringify(a));
-    } else if (b.op === 'edit') {
-      const r = rowOf_(b.id); if (r < 0) throw new Error('Hráč nenalezen');
-      if ('nick' in b) sh.getRange(r, 3).setValue(clean(b.nick));
-      if ('str' in b) sh.getRange(r, 4).setValue(Math.max(0, Math.min(4000, Number(b.str) || 0)));
-      if ('el' in b) sh.getRange(r, 5).setValue((b.el || []).filter(x => x === 'A' || x === 'B' || x === 'C').join(','));
-      if ('born' in b) { if (sh.getRange(1, 7).getValue() !== 'born') sh.getRange(1, 7).setValue('born'); sh.getRange(r, 7).setValue(Math.max(0, Math.min(2100, Number(b.born) || 0))); }
-    } else if (b.op === 'add') {
-      const id = 'p' + Date.now().toString(36);
-      sh.appendRow([id, clean(b.name), '', Math.max(0, Math.min(4000, Number(b.str) || 1000)), 'C', '{}']);
-    } else if (b.op === 'lineup') {
-      if (!/^[ABC]-\d{4}-\d{2}-\d{2}-\d{2}:\d{2}$/.test(b.mid)) throw new Error('Špatný zápas');
-      const ls = lsheet_();
-      const mids = ls.getDataRange().getValues().map(r => String(r[0]));
-      const row = mids.indexOf(b.mid) + 1;
-      if (b.clear) { if (row > 1) ls.deleteRow(row); }
-      else {
-        const ok = a => (a || []).map(String).filter(x => /^[\w-]{1,20}$/.test(x)).slice(0, 6);
-        const val = JSON.stringify({ main: ok(b.main).slice(0, 4), subs: ok(b.subs).slice(0, 2) });
-        if (row > 1) ls.getRange(row, 2, 1, 2).setValues([[val, new Date()]]);
-        else ls.appendRow([b.mid, val, new Date()]);
-      }
-    } else if (b.op === 'setMatches') {
-      const ok = (b.matches || []).filter(m => Array.isArray(m) && /^[ABC]$/.test(m[0]) && /^\d{4}-\d{2}-\d{2}$/.test(m[1]) && /^\d{2}:\d{2}$/.test(m[2])).map(m => [m[0], m[1], m[2], String(m[3] || '').slice(0, 60), m[4] ? 1 : 0]);
-      if (!ok.length) throw new Error('Prázdný rozpis');
-      const P = PropertiesService.getScriptProperties();
-      P.setProperty('matches', JSON.stringify(ok));
-      P.setProperty('strAt', new Date().toISOString());
-    } else if (b.op === 'car') {
-      if (!/^[ABC]-\d{4}-\d{2}-\d{2}-\d{2}:\d{2}$/.test(b.mid)) throw new Error('Špatný zápas');
-      const cs = lsheet_(CSHEET);
-      const mids = cs.getDataRange().getValues().map(r => String(r[0]));
-      const row = mids.indexOf(b.mid) + 1;
-      const ids = (b.drivers || []).map(String).filter(x => /^[\w-]{1,20}$/.test(x)).slice(0, 3);
-      if (!ids.length) { if (row > 1) cs.deleteRow(row); }
-      else if (row > 1) cs.getRange(row, 2, 1, 2).setValues([[JSON.stringify({ drivers: ids }), new Date()]]);
-      else cs.appendRow([b.mid, JSON.stringify({ drivers: ids }), new Date()]);
-    } else if (b.op === 'del') {
-      const r = rowOf_(b.id); if (r > 0) sh.deleteRow(r);
+    const ctx = ctx_();
+    const key = props_().getProperty('syncKey') || '';
+    if (b.key) {
+      if (!key || String(b.key) !== key) { Utilities.sleep(1500); return json_({ ok: false, login: true, error: 'Špatný klíč' }); }
+      const r = syncOp_(ctx, b);
+      flushLog_(ctx.H);
+      return json_(Object.assign(state_(ctx, null, true), { result: r }));
     }
-    return json_(state_());
+    const t = String(b.t || '');
+    const me = t.length >= 16 ? ctx.PT.rows.find(p => String(p.token) === t && String(p.active) !== 'ne') : null;
+    if (!me) { Utilities.sleep(1500); return json_({ ok: false, login: true, error: 'Odkaz neplatí. Požádej správce o nový.' }); }
+    freezeAll_(ctx);
+    if (b.op && b.op !== 'state') userOp_(ctx, me, b);
+    flushLog_(ctx.H);
+    return json_(state_(ctx, me, false));
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
   } finally {
     lock.releaseLock();
   }
+}
+
+function userOp_(ctx, me, b) {
+  const myId = String(me.id);
+  const admin = ctx.cfg.admins.indexOf(myId) >= 0;
+  const canTeam = t => admin || ctx.cfg.captains[t] === myId;
+  const pRow = id => ctx.PT.rows.find(p => String(p.id) === String(id));
+  const match = mid => { const m = ctx.matches.find(x => x.id === String(mid)); if (!m) throw new Error('Zápas nenalezen'); return m; };
+  const lineupOf = mid => { const r = ctx.LT.rows.find(x => String(x.mid) === mid); return r ? J(r.data, {}) : {}; };
+  const now = Date.now();
+  const needAdmin = () => { if (!admin) throw new Error('Jen pro správce'); };
+
+  switch (b.op) {
+    case 'answer': {
+      const m = match(b.mid);
+      if (m.gone) throw new Error('Zápas je zrušený');
+      const v = b.v === 'y' || b.v === 'n' ? b.v : '';
+      const pid = String(b.pid || myId);
+      const p = pRow(pid); if (!p) throw new Error('Hráč nenalezen');
+      if (el_(p).indexOf(m.team) < 0) throw new Error('Hráč není na soupisce družstva ' + m.team);
+      if (pid !== myId && !canTeam(m.team)) throw new Error('Za ostatní odpovídá jen vedoucí družstva');
+      if (now >= start_(m)) throw new Error('Zápas už začal');
+      if (now >= deadline_(m) && !canTeam(m.team)) throw new Error('Po uzávěrce mění odpověď jen vedoucí družstva');
+      const odp = J(p.odp, {});
+      const old = odp[m.id] ? odp[m.id].v : '';
+      if (v) odp[m.id] = { v: v, t: now, by: myId }; else delete odp[m.id];
+      ctx.PT.set(p, 'odp', JSON.stringify(odp));
+      log_(ctx.H, myId, 'odpoved', m.id, pid, old, v);
+      const lu = lineupOf(m.id);
+      if (lu.prop && !lu.frozen) { refreshEff_(lu, answersFor_(ctx.PT, m.id), m.id, ctx.H); saveLineup_(ctx.LT, m.id, lu); }
+      return;
+    }
+    case 'lineup': {
+      const m = match(b.mid);
+      if (!canTeam(m.team)) throw new Error('Sestavu družstva ' + m.team + ' upravuje jen jeho vedoucí');
+      const lu = lineupOf(m.id);
+      if (b.clear) {
+        const row = ctx.LT.rows.find(x => String(x.mid) === m.id);
+        if (row) ctx.LT.del(row);
+        log_(ctx.H, myId, 'sestava', m.id, '', 'smazana', '');
+        return;
+      }
+      const ids = a => (Array.isArray(a) ? a : []).map(x => String(x || ''));
+      const main = ids(b.main).slice(0, 4), subs = ids(b.subs).slice(0, 2);
+      while (main.length < 4) main.push('');
+      while (subs.length < 2) subs.push('');
+      const all = main.concat(subs).filter(Boolean);
+      if (!all.length) throw new Error('Vyber aspoň jednoho hráče');
+      if (new Set(all).size !== all.length) throw new Error('Jeden hráč je v sestavě dvakrát');
+      all.forEach(id => { const p = pRow(id); if (!p || String(p.active) === 'ne' || el_(p).indexOf(m.team) < 0) throw new Error('Hráč ' + id + ' nesmí hrát za ' + m.team); });
+      const rec = { main: main, subs: subs, by: myId, at: now };
+      const before = JSON.stringify(lu.frozen ? lu.final : lu.prop || null);
+      if (now >= deadline_(m)) { lu.final = rec; lu.frozen = true; if (!lu.prop) lu.prop = rec; }
+      else { lu.prop = rec; refreshEff_(lu, answersFor_(ctx.PT, m.id), m.id, ctx.H, true); }
+      saveLineup_(ctx.LT, m.id, lu);
+      log_(ctx.H, myId, lu.frozen ? 'sestava-po-uzaverce' : 'sestava', m.id, '', before, main.join(',') + '|' + subs.join(','));
+      return;
+    }
+    case 'car': {
+      const m = match(b.mid);
+      const ids = (Array.isArray(b.drivers) ? b.drivers : []).map(String).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 3);
+      ids.forEach(id => { const p = pRow(id); if (!p || !canDrive_(p)) throw new Error('Řídit může jen hráč od 18 let'); });
+      const row = ctx.CT.rows.find(x => String(x.mid) === m.id);
+      const old = row ? String(row.drivers) : '';
+      if (!ids.length) { if (row) ctx.CT.del(row); }
+      else if (row) ctx.CT.s.getRange(row._r, 2, 1, 2).setValues([[JSON.stringify(ids), new Date()]]);
+      else ctx.CT.add({ mid: m.id, drivers: JSON.stringify(ids), at: new Date() });
+      log_(ctx.H, myId, 'auto-ridic', m.id, '', old, ids.join(','));
+      return;
+    }
+    case 'requestSync': {
+      if (!admin && !TEAMS.some(t => ctx.cfg.captains[t] === myId)) throw new Error('Jen pro vedoucí');
+      props_().setProperty('syncReq', String(now));
+      log_(ctx.H, myId, 'pozadavek-aktualizace', '', '', '', '');
+      return;
+    }
+    case 'player': {
+      needAdmin();
+      const p = pRow(b.id); if (!p) throw new Error('Hráč nenalezen');
+      if ('nick' in b) { log_(ctx.H, myId, 'prezdivka', '', p.id, p.nick, clean_(b.nick, 20)); ctx.PT.set(p, 'nick', clean_(b.nick, 20)); }
+      if ('email' in b) { const em = clean_(b.email, 80); if (em && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) throw new Error('Neplatný e-mail'); ctx.PT.set(p, 'email', em); }
+      if ('el' in b) { const el = (b.el || []).filter(x => TEAMS.indexOf(x) >= 0).sort().join(','); log_(ctx.H, myId, 'soupiska', '', p.id, p.el, el); ctx.PT.set(p, 'el', el); }
+      if ('str' in b) ctx.PT.set(p, 'str', Math.max(0, Math.min(4000, Number(b.str) || 0)));
+      if ('active' in b) { ctx.PT.set(p, 'active', b.active ? '' : 'ne'); log_(ctx.H, myId, b.active ? 'hrac-vracen' : 'hrac-odebran', '', p.id, '', ''); }
+      if (b.newToken) { ctx.PT.set(p, 'token', newToken_()); log_(ctx.H, myId, 'novy-odkaz', '', p.id, '', ''); }
+      return;
+    }
+    case 'addPlayer': {
+      needAdmin();
+      const name = clean_(b.name, 40); if (!name) throw new Error('Chybí jméno');
+      const id = /^s\d{1,8}$/.test(String(b.id || '')) ? String(b.id) : newId_('p');
+      if (pRow(id)) throw new Error('Hráč už existuje');
+      ctx.PT.add({ id: id, name: name, nick: '', str: Math.max(0, Math.min(4000, Number(b.str) || 1000)), el: (b.el || ['C']).filter(x => TEAMS.indexOf(x) >= 0).join(','), a: '{}', born: Number(b.born) || '', token: newToken_(), email: '', active: '', odp: '{}' });
+      log_(ctx.H, myId, 'hrac-pridan', '', id, '', name);
+      return;
+    }
+    case 'captains': {
+      needAdmin();
+      const c = {};
+      TEAMS.forEach(t => { const id = String((b.captains || {})[t] || ''); if (id && pRow(id)) c[t] = id; });
+      log_(ctx.H, myId, 'vedouci', '', '', JSON.stringify(ctx.cfg.captains), JSON.stringify(c));
+      props_().setProperty('captains', JSON.stringify(c)); ctx.cfg.captains = c;
+      return;
+    }
+    case 'admins': {
+      needAdmin();
+      const a = (b.admins || []).map(String).filter(id => pRow(id));
+      if (a.indexOf(myId) < 0) a.push(myId); // správce nemůže odebrat sám sebe
+      props_().setProperty('admins', JSON.stringify(a)); ctx.cfg.admins = a;
+      log_(ctx.H, myId, 'spravci', '', '', '', a.join(','));
+      return;
+    }
+    default: throw new Error('Neznámá operace');
+  }
+}
+
+/* ---------- synchronizace se STISem (plánovaná úloha, klíč syncKey) ---------- */
+function syncOp_(ctx, b) {
+  const P = props_();
+  if (b.op === 'check') return 'ok';
+  if (b.op === 'syncFail') {
+    P.setProperty('syncErr', new Date().toISOString() + ' ' + clean_(b.error, 300));
+    notifyAdmins_(ctx, 'Sestavy Slavia: aktualizace ze STISu selhala', 'Data zůstala z poslední úspěšné aktualizace.\n\n' + clean_(b.error, 300));
+    return 'zapsano';
+  }
+  if (b.op === 'syncPlayers') {
+    let n = 0;
+    (b.players || []).forEach(x => {
+      const p = ctx.PT.rows.find(r => String(r.id) === String(x.id)); if (!p) return;
+      if (Number(x.str) > 0 && Number(x.str) !== Number(p.str)) { log_(ctx.H, 'stis', 'str', '', p.id, p.str, x.str); ctx.PT.set(p, 'str', Number(x.str)); n++; }
+      if (Number(x.born) > 1900 && Number(x.born) !== Number(p.born)) ctx.PT.set(p, 'born', Number(x.born));
+    });
+    P.setProperty('syncAt', new Date().toISOString()); P.deleteProperty('syncErr');
+    return n;
+  }
+  if (b.op === 'setPlayed') {
+    const m = ctx.matches.find(x => x.id === String(b.mid)); if (!m) throw new Error('Zápas nenalezen');
+    ctx.MT.set(m._o, 'played', JSON.stringify((b.ids || []).map(String).slice(0, 8)));
+    return 'ok';
+  }
+  if (b.op === 'setMatches') return mergeMatches_(ctx, b.matches || [], Number(b.season) || 0);
+  throw new Error('Neznámá operace');
+}
+
+/**
+ * Sloučí rozpis ze STISu se zápasy v tabulce. Zápas si drží stálé ID: páruje se podle ID utkání
+ * ve STISu, jinak podle družstva, soupeře a doma/venku. Přeložený zápas dostane čas přeložení,
+ * zápas, který ze STISu zmizel, se označí jako zrušený. Prázdný nebo podezřele krátký rozpis se nezapíše.
+ */
+function mergeMatches_(ctx, list, season) {
+  const P = props_();
+  const inc = list.filter(m => Array.isArray(m) && TEAMS.indexOf(m[0]) >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(m[1]) && /^\d{2}:\d{2}$/.test(m[2]) && m[3])
+    .map(m => ({ team: m[0], date: m[1], time: m[2], opp: clean_(m[3], 60), home: m[4] ? 1 : 0, stis: clean_(m[5] || '', 30) }));
+  if (inc.length < Math.max(10, Math.floor(ctx.matches.filter(m => !m.gone).length * 0.5))) {
+    P.setProperty('syncErr', new Date().toISOString() + ' Rozpis ze STISu má jen ' + inc.length + ' zápasů, nezapsal jsem ho.');
+    throw new Error('Rozpis je podezřele krátký (' + inc.length + '), data zůstala beze změny');
+  }
+  const key = m => m.team + '|' + normOpp_(m.opp) + '|' + m.home;
+  const used = {};
+  const out = { new: 0, moved: 0, gone: 0 };
+  inc.forEach(n => {
+    let m = n.stis ? ctx.matches.find(x => !used[x.id] && x.stis === n.stis) : null;
+    if (!m) m = ctx.matches.find(x => !used[x.id] && key(x) === key(n));
+    if (!m) {
+      const id = newId_('z');
+      ctx.MT.add({ id: id, team: n.team, date: n.date, time: n.time, opp: n.opp, home: n.home, stis: n.stis, moved: '', gone: '', played: '' });
+      log_(ctx.H, 'stis', 'zapas-novy', id, '', '', n.date + ' ' + n.time);
+      out.new++; return;
+    }
+    used[m.id] = 1;
+    if (m.date !== n.date || m.time !== n.time) {
+      log_(ctx.H, 'stis', 'prelozeno', m.id, '', m.date + ' ' + m.time, n.date + ' ' + n.time);
+      ctx.MT.set(m._o, 'date', n.date); ctx.MT.set(m._o, 'time', n.time); ctx.MT.set(m._o, 'moved', Date.now());
+      out.moved++;
+    }
+    if (m.opp !== n.opp) ctx.MT.set(m._o, 'opp', n.opp);
+    if (n.stis && m.stis !== n.stis) ctx.MT.set(m._o, 'stis', n.stis);
+    if (m.gone) ctx.MT.set(m._o, 'gone', '');
+  });
+  ctx.matches.forEach(m => {
+    if (used[m.id] || m.gone) return;
+    ctx.MT.set(m._o, 'gone', '1'); log_(ctx.H, 'stis', 'zruseno', m.id, '', m.date + ' ' + m.time, ''); out.gone++;
+  });
+  if (season) P.setProperty('season', String(season));
+  P.setProperty('syncAt', new Date().toISOString()); P.deleteProperty('syncErr');
+  ctx.matches = matchesOf_(table_(S.M, MCOLS, true));
+  return out;
+}
+
+/* ---------- upozornění ---------- */
+function notifyAdmins_(ctx, subj, body) {
+  ctx.PT.rows.filter(p => ctx.cfg.admins.indexOf(String(p.id)) >= 0 && p.email).forEach(p => {
+    try { MailApp.sendEmail(String(p.email), subj, body); } catch (e) { console.log(e); }
+  });
+}
+
+/** Každou hodinu: uzávěrky a e-mail vedoucímu, když v sestavě zůstalo prázdné místo. */
+function hourly() {
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const ctx = ctx_();
+    freezeAll_(ctx);
+    const P = props_(), sent = J(P.getProperty('notified'), {}), now = Date.now();
+    ctx.matches.forEach(m => {
+      if (m.gone || now >= start_(m) || start_(m) - now > 8 * 86400000) return;
+      const row = ctx.LT.rows.find(r => String(r.mid) === m.id); if (!row) return;
+      const lu = J(row.data, {});
+      const slots = lu.frozen ? (lu.final.main || []).map(p => ({ p: p })) : eff_(lu.prop || {}, answersFor_(ctx.PT, m.id)).slots;
+      const empty = slots.filter(s => !s.p).length;
+      const k = m.id + '|' + empty;
+      if (!empty || sent[k]) return;
+      sent[k] = now;
+      const cap = ctx.PT.rows.find(p => String(p.id) === ctx.cfg.captains[m.team]);
+      if (cap && cap.email) {
+        try {
+          MailApp.sendEmail(String(cap.email), 'Sestava ' + m.team + ' ' + m.date + ': chybí ' + empty + ' hráč' + (empty > 1 ? 'i' : ''),
+            'Zápas ' + m.team + ' ' + m.date + ' ' + m.time + ' (' + (m.home ? 'doma' : 'venku') + ', ' + m.opp + '):\n' +
+            'v sestavě je prázdné místo a žádný náhradník nemůže. Doplň hráče v aplikaci:\nhttps://davematusinsky.github.io/sestavy-slavia/');
+        } catch (e) { console.log(e); }
+      }
+    });
+    Object.keys(sent).forEach(k => { if (now - sent[k] > 30 * 86400000) delete sent[k]; });
+    P.setProperty('notified', JSON.stringify(sent));
+    flushLog_(ctx.H);
+  } finally { lock.releaseLock(); }
+}
+
+function installTriggers() {
+  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('hourly').timeBased().everyHours(1).create();
+}
+
+/* ---------- jednorázová migrace z verze s PINem ---------- */
+function migrate() {
+  const P = props_();
+  const MT = table_(S.M, MCOLS, true);
+  if (MT.rows.length) { console.log('Migrace už proběhla'); return; }
+  const old = J(P.getProperty('matches'), []);
+  const map = {}, rows = [];
+  old.forEach(m => {
+    const id = newId_('z');
+    map[m[0] + '-' + m[1] + '-' + m[2]] = id;
+    rows.push([id, m[0], m[1], m[2], m[3], m[4] ? 1 : 0, '', '', '', '']);
+  });
+  if (rows.length) MT.s.getRange(2, 1, rows.length, MCOLS.length).setValues(rows);
+  const byDate = {};
+  old.forEach(m => (byDate[m[1]] = byDate[m[1]] || []).push(m));
+
+  const PT = table_(S.P, PCOLS);
+  const now = Date.now();
+  PT.rows.forEach(p => {
+    const a = J(p.a, {}), odp = {}, el = el_(p);
+    Object.keys(a).forEach(k => {
+      const v = a[k] === 'm' || a[k] === 'y' ? 'y' : a[k] === 'n' ? 'n' : '';
+      if (!v) return;
+      if (map[k]) odp[map[k]] = { v: v, t: now, by: String(p.id) };
+      else if (byDate[k]) byDate[k].forEach(m => { const id = map[m[0] + '-' + m[1] + '-' + m[2]]; if (el.indexOf(m[0]) >= 0 && !odp[id] && !a[m[0] + '-' + m[1] + '-' + m[2]]) odp[id] = { v: v, t: now, by: String(p.id) }; });
+    });
+    PT.set(p, 'odp', JSON.stringify(odp));
+    if (!p.token) PT.set(p, 'token', newToken_());
+  });
+
+  const oldL = ss_().getSheetByName('sestavy'), LT = table_(S.L, LCOLS);
+  if (oldL) oldL.getDataRange().getValues().slice(1).forEach(r => {
+    const id = map[String(r[0])]; if (!id) return;
+    const lu = J(r[1], {});
+    const main = (lu.main || []).concat(['', '', '', '']).slice(0, 4), subs = (lu.subs || []).concat(['', '']).slice(0, 2);
+    LT.add({ mid: id, data: JSON.stringify({ prop: { main: main, subs: subs, by: 'migrace', at: now } }), at: new Date() });
+  });
+  const oldC = ss_().getSheetByName('auta'), CT = table_(S.C, CCOLS);
+  if (oldC) oldC.getDataRange().getValues().slice(1).forEach(r => {
+    const id = map[String(r[0])]; if (!id) return;
+    CT.add({ mid: id, drivers: JSON.stringify(J(r[1], {}).drivers || []), at: new Date() });
+  });
+  sheet_(S.H, HCOLS, true);
+
+  if (!P.getProperty('captains')) P.setProperty('captains', JSON.stringify({ A: 's31753', B: 's37952', C: 's62785' }));
+  if (!P.getProperty('admins')) P.setProperty('admins', JSON.stringify(['s74214']));
+  if (!P.getProperty('syncKey')) P.setProperty('syncKey', newToken_());
+  if (P.getProperty('strAt')) P.setProperty('syncAt', P.getProperty('strAt'));
+  P.deleteProperty('pin');
+  console.log('Migrováno zápasů: ' + rows.length + ', hráčů: ' + PT.rows.length);
 }

@@ -1,14 +1,20 @@
 # Sestavy TJ Slavia Kroměříž
 
-Stránka pro víkendové sestavy A (divize), B (KS I. tř.) a C (OP1) ve stolním tenise. Hráči si odkliknou, jestli můžou, a stránka sama navrhne sestavy podle soupisek, STR a rozpisu zápasů. Kapitán může návrh tlačítkem Upravit přepsat (4 hráči + 2 náhradníci). Výsledek jde jedním tlačítkem zkopírovat do WhatsAppu.
+Stránka pro sestavy družstev A, B a C: hráči odpovídají Můžu / Nemůžu, vedoucí družstva skládá sestavu 4 + 2 náhradníci, za hráče, který nemůže, automaticky nastoupí náhradník. Aplikace vede statistiky účasti.
 
 ## Jak to funguje
-- Stránka běží na GitHub Pages (`index.html`).
-- Data (soupiska, STR, přezdívky, kdo může) jsou v Google tabulce „Sestavy Slavia“ (list `hraci`, ruční sestavy v listu `sestavy`).
-- Tabulku obsluhuje Apps Script projekt „Sestavy Slavia“ (`Code.gs`), nasazený jako webová aplikace s přístupem „Kdokoli“.
 
-## Údržba
-- **STR a přezdívky** jdou upravit přímo na stránce v sekci Soupiska, nebo rovnou v tabulce.
-- **Rozpis zápasů** je v `index.html` v poli `M`. Nový zápas se přidá řádkem `['A','2027-03-20','17:00','Soupeř',1]` (1 = doma, 0 = venku).
-- Když se změní `Code.gs`, je potřeba v Apps Scriptu dát **Implementovat → Spravovat implementace → upravit (tužka) → Verze: Nová verze → Implementovat**. Adresa webové aplikace zůstane stejná.
-- Změny jsou chráněné týmovým PINem. Je uložený jen ve vlastnostech Apps Scriptu (Nastavení projektu → Vlastnosti skriptu → `pin`), ne v tomto repozitáři. Změnit ho jde tamtéž.
+- `index.html` – stránka na GitHub Pages (mobil, čeština).
+- `Code.gs` – Google Apps Script nad Google tabulkou (listy `hraci`, `zapasy`, `sestavy2`, `auta2`, `historie`).
+- Přihlášení: každý hráč má osobní odkaz s tokenem. Bez platného odkazu skript nevrací žádná data. Správce odkazy rozesílá a může je kdykoli zneplatnit.
+- Role: hráč, vedoucí družstva, správce. Vedoucí a správci jsou ve vlastnostech skriptu (`captains`, `admins`).
+- Zápasy mají stálé ID, takže po přeložení zůstanou odpovědi i sestava; hráč dostane výzvu k potvrzení.
+- Uzávěrka odpovědí je 24 hodin před zápasem, pak se automatické střídání zastaví a sestavu mění jen vedoucí.
+- Každou hodinu běží `hourly()`: zmrazí sestavy po uzávěrce a pošle vedoucímu e-mail, když v sestavě zůstalo prázdné místo.
+- Data ze STISu zapisuje plánovaná úloha přes klíč `syncKey` (operace `setMatches`, `syncPlayers`, `setPlayed`, `syncFail`). Prázdný nebo podezřele krátký rozpis se nikdy nezapíše.
+
+## Změny v nasazení
+
+1. Vlož `Code.gs` do projektu Apps Scriptu, ulož.
+2. Jednou spusť `migrate()` (převede starou verzi s PINem) a `installTriggers()`.
+3. Implementovat → Spravovat implementace → upravit → Nová verze.
