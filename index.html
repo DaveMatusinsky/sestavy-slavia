@@ -35,6 +35,9 @@ main.wrap{padding-top:18px;padding-bottom:40px}
 .bn b{font-weight:600}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:14px}
 .card.gone{opacity:.55}
+.card.cmp{padding:12px 14px;margin-bottom:8px}
+.card.cmp h3{font-size:20px}
+h3.wk{font-size:16px;color:var(--mut);margin:16px 0 8px;text-transform:uppercase;letter-spacing:.04em}
 .hd{display:flex;gap:10px;align-items:center}
 .t{display:inline-grid;place-items:center;flex:none;width:36px;height:36px;border-radius:9px;background:var(--blue);color:#fff;font:700 22px "Barlow Condensed",sans-serif}
 .hd h3{font-size:23px}
@@ -257,20 +260,52 @@ function banners(){
   return out.join('');
 }
 
+// filtr zápasů: družstvo a období, telefon si ho pamatuje
+let FT=(()=>{try{return JSON.parse(localStorage.getItem('slavia-f'))||{}}catch(e){return{}}})();
+FT={team:FT.team||'',per:FT.per||'up'};
+const saveFT=()=>{try{localStorage.setItem('slavia-f',JSON.stringify(FT))}catch(e){}};
+const openC=new Set();
+function filtered(){
+  const now=Date.now();
+  return S.matches.filter(m=>(!FT.team||(FT.team==='me'?P(S.me.id)?.el.includes(m.team):m.team===FT.team))
+    &&(FT.per==='all'||(FT.per==='up'?start(m)+3*3600e3>now:FT.per==='past'?start(m)+3*3600e3<=now:mon(m.date)===WEEKS[wi])));
+}
 function matchesView(){
   if(!WEEKS.length)return `<div class="empty">Rozpis zápasů zatím není načtený.</div>`;
-  const w=WEEKS[wi],ms=S.matches.filter(m=>mon(m.date)===w);
-  return banners()+`<div class="nav"><button class="ib" data-a="prev" aria-label="Předchozí týden" ${wi<=0?'disabled':''}>←</button><h2>Týden ${fd(w)}–${fd(plus(w,6))}</h2><button class="ib" data-a="next" aria-label="Další týden" ${wi>=WEEKS.length-1?'disabled':''}>→</button></div>`
-    +(ms.length?ms.map(card).join(''):'<div class="empty">Tento týden se nehraje.</div>')
-    +(ms.some(m=>!m.gone)?`<div class="row"><button class="btn" data-a="copy">Zkopírovat zprávu do WhatsAppu</button></div>`:'');
+  const chip=(k,v,l)=>`<button data-a="ft" data-k="${k}" data-v="${v}" aria-pressed="${FT[k]===v}">${l}</button>`;
+  let h=banners()+`<div class="chips">${chip('team','','Všechna')}${chip('team','A','A')}${chip('team','B','B')}${chip('team','C','C')}${P(S.me.id)?.el.length?chip('team','me','Moje'):''}</div>`
+    +`<div class="chips">${chip('per','up','Nadcházející')}${chip('per','week','Po týdnech')}${chip('per','past','Odehrané')}${chip('per','all','Celá sezóna')}</div>`;
+  let ms=filtered();
+  if(FT.per==='past')ms=ms.slice().reverse();
+  if(FT.per==='week'){
+    const w=WEEKS[wi];
+    h+=`<div class="nav"><button class="ib" data-a="prev" aria-label="Předchozí týden" ${wi<=0?'disabled':''}>←</button><h2>Týden ${fd(w)}–${fd(plus(w,6))}</h2><button class="ib" data-a="next" aria-label="Další týden" ${wi>=WEEKS.length-1?'disabled':''}>→</button></div>`;
+    h+=ms.length?ms.map(m=>card(m,false)).join(''):'<div class="empty">Tento týden se nehraje.</div>';
+    if(ms.some(m=>!m.gone))h+=`<div class="row"><button class="btn" data-a="copy">Zkopírovat zprávu do WhatsAppu</button></div>`;
+    return h;
+  }
+  h+=`<p class="mut" style="margin:0 0 10px">${ms.length} ${ms.length===1?'zápas':ms.length>1&&ms.length<5?'zápasy':'zápasů'}. Ťukni na zápas pro sestavu a detail.</p>`;
+  let lastW='';
+  for(const m of ms){const w=mon(m.date);if(w!==lastW){lastW=w;h+=`<h3 class="wk">Týden ${fd(w)}–${fd(plus(w,6))}</h3>`}h+=card(m,!openC.has(m.id))}
+  return h+(ms.length?'':'<div class="empty">Žádné zápasy pro tento výběr.</div>');
+}
+function compact(m){
+  const me=S.me.id,v=ans(m.id,me),el=P(me)?.el.includes(m.team),L=lineup(m),now=Date.now();
+  const dis=now>=start(m)||(now>=dl(m)&&!canTeam(m.team));
+  const filled=L?L.slots.filter(s=>s.p).length:0,empty=L&&L.slots.some(s=>!s.p);
+  const rl=el?role(m,me):'';
+  return `<div class="card cmp${m.gone?' gone':''}"><div class="hd" data-a="open" data-mid="${m.id}" role="button" tabindex="0" style="cursor:pointer"><span class="t">${m.team}</span><div style="flex:1"><h3>${dn(m.date).slice(0,2)} ${fd(m.date)} · ${esc(m.time)}</h3><div class="vs">${m.home?'Doma':'Venku'} · ${esc(m.opp)}${m.gone?' <span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div>
+    <div class="vs">${m.gone?'':L?`Sestava ${filled}/4${empty?' <span class="tag x">chybí hráč</span>':''}${rl?' · '+esc(rl):''}`:'Sestava zatím není'}${m.played?` · hráli: ${m.played.map(nk).map(esc).join(', ')}`:''}</div></div><span class="mut" aria-hidden="true">▾</span></div>
+    ${el&&!m.gone?`<div class="row" style="margin-top:8px"><span class="mut" style="flex:1">Ty: ${v==='y'?'můžeš':v==='n'?'nemůžeš':'bez odpovědi'}</span><span class="sm"><button class="yn" data-a="ans" data-mid="${m.id}" data-v="y" aria-pressed="${v==='y'}" ${dis?'disabled':''}>Můžu</button> <button class="yn" data-a="ans" data-mid="${m.id}" data-v="n" aria-pressed="${v==='n'}" ${dis?'disabled':''}>Nemůžu</button></span></div>`:''}</div>`;
 }
 
-function card(m){
+function card(m,small){
+  if(small&&editing!==m.id&&editing!=='car:'+m.id)return compact(m);
   const now=Date.now(),me=S.me.id,cap=canTeam(m.team),past=now>=start(m),locked=now>=dl(m);
   const head=`<div class="hd"><span class="t">${m.team}</span><div><h3>${dn(m.date)} ${fd(m.date)} · ${esc(m.time)}</h3><div class="vs">${m.home?'Doma':'Venku'} · ${esc(m.opp)} ${m.gone?'<span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div></div></div>`;
   if(m.gone)return `<div class="card gone">${head}</div>`;
   if(editing===m.id)return `<div class="card">${head}${editor(m)}</div>`;
-  let h=head;
+  let h=FT.per!=='week'?`<div data-a="open" data-mid="${m.id}" role="button" tabindex="0" style="cursor:pointer">${head}</div>`:head;
   // moje odpověď
   if(P(me)?.el.includes(m.team)){
     const r=rec(m.id,me),v=r?r.v:'',need=r&&m.moved&&m.moved>r.t,dis=past||(locked&&!cap);
@@ -399,6 +434,8 @@ document.addEventListener('click',e=>{
   if(a!=='clear'&&a!=='rm')delArm='';
   if(a==='logout'){SES={};saveSes();login();return}
   if(a==='sync'){act({op:'requestSync'},null,'Požadavek odeslán, data se obnoví při nejbližší aktualizaci.');return}
+  if(a==='ft'){FT[b.dataset.k]=b.dataset.v;saveFT();editing=null;render();return}
+  if(a==='open'){openC.has(mid)?openC.delete(mid):openC.add(mid);render();return}
   if(a==='prev'&&wi>0){wi--;editing=null;render();scrollTo(0,0)}
   if(a==='next'&&wi<WEEKS.length-1){wi++;editing=null;render();scrollTo(0,0)}
   if(a==='ans'){
