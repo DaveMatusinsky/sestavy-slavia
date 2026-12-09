@@ -1,8 +1,9 @@
 /**
  * Sestavy TJ Slavia Kroměříž – backend v Google Apps Scriptu nad Google tabulkou.
  *
- * Přihlášení: každý hráč má osobní odkaz s tokenem (sloupec token v listu hraci).
- * Bez platného tokenu skript nevrací žádná data.
+ * Přihlášení: společný odkaz a tři PINy (hráč, vedoucí, správce) ve vlastnosti skriptu pins.
+ * Hráč zadá PIN a vybere své jméno; PIN vedoucího platí jen pro vedoucí družstev,
+ * PIN správce jen pro správce. Bez platného PINu skript nevrací žádná data.
  * Role: hráč (odpovídá za sebe), vedoucí družstva (sestavy svého družstva, odpovědi za hráče),
  * správce (vedoucí, odkazy, přezdívky, soupisky). Vedoucí a správci jsou ve vlastnostech skriptu
  * (captains, admins). Klíč pro synchronizaci se STISem je ve vlastnosti syncKey, ne v kódu.
@@ -163,16 +164,16 @@ function ctx_() {
 }
 
 /* ---------- stav pro stránku ---------- */
-function state_(ctx, me, sync) {
+function state_(ctx, me, sync, role) {
   const P = props_();
-  const admin = sync || (me && ctx.cfg.admins.indexOf(String(me.id)) >= 0);
+  const admin = sync || role === 'admin';
   const answers = {};
   const players = ctx.PT.rows.map(p => {
     const id = String(p.id);
     const odp = J(p.odp, {});
     Object.keys(odp).forEach(mid => { (answers[mid] = answers[mid] || {})[id] = odp[mid]; });
     const o = { id: id, name: String(p.name), nick: String(p.nick || ''), str: Number(p.str) || 0, el: el_(p), drive: canDrive_(p), active: String(p.active) !== 'ne' };
-    if (admin) { o.email = String(p.email || ''); o.token = String(p.token || ''); }
+    if (admin) o.email = String(p.email || '');
     if (sync) o.born = Number(p.born) || 0;
     return o;
   });
@@ -187,7 +188,8 @@ function state_(ctx, me, sync) {
   const caps = ctx.cfg.captains;
   return {
     ok: true,
-    me: me ? { id: String(me.id), admin: !!admin, cap: TEAMS.filter(t => caps[t] === String(me.id)) } : { id: '', admin: true, cap: [] },
+    me: me ? { id: String(me.id), role: role, admin: !!admin, cap: role === 'player' ? [] : TEAMS.filter(t => caps[t] === String(me.id)) } : { id: '', admin: true, cap: [] },
+    pins: admin && !sync ? J(P.getProperty('pins'), {}) : undefined,
     players: players, answers: answers, lineups: lineups, cars: cars, history: hist,
     matches: ctx.matches.map(m => ({ id: m.id, team: m.team, date: m.date, time: m.time, opp: m.opp, home: m.home, moved: m.moved, gone: m.gone, played: m.played })),
     captains: caps, admins: ctx.cfg.admins, season: season_(), deadlineH: DEADLINE_H,
@@ -213,13 +215,13 @@ function doPost(e) {
       flushLog_(ctx.H);
       return json_(Object.assign(state_(ctx, null, true), { result: r }));
     }
-    const t = String(b.t || '');
-    const me = t.length >= 16 ? ctx.PT.rows.find(p => String(p.token) === t && String(p.active) !== 'ne') : null;
-    if (!me) { Utilities.sleep(1500); return json_({ ok: false, login: true, error: 'Odkaz neplatí. Požádej správce o nový.' }); }
+    const a = auth_(ctx, b);
+    if (a.error) return json_({ ok: false, login: true, error: a.error });
+    if (b.op === 'who') return json_({ ok: true, role: a.role, players: a.who });
     freezeAll_(ctx);
-    if (b.op && b.op !== 'state') userOp_(ctx, me, b);
+    if (b.op && b.op !== 'state') userOp_(ctx, a.me, b, a.role);
     flushLog_(ctx.H);
-    return json_(state_(ctx, me, false));
+    return json_(state_(ctx, a.me, false, a.role));
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
   } finally {
@@ -227,10 +229,35 @@ function doPost(e) {
   }
 }
 
-function userOp_(ctx, me, b) {
+/**
+ * Ověří PIN a vybraného hráče. PIN určuje roli, jméno určuje, kdo změnu dělá.
+ * Po 15 špatných PINech za 15 minut se přihlašování na chvíli zastaví.
+ */
+function auth_(ctx, b) {
+  const cache = CacheService.getScriptCache();
+  const fails = Number(cache.get('pinfail')) || 0;
+  if (fails >= 15) return { error: 'Příliš mnoho špatných pokusů, zkus to za 15 minut.' };
+  const pins = J(props_().getProperty('pins'), {});
+  const pin = String(b.pin || '');
+  const role = !pin ? '' : pin === String(pins.admin || '') ? 'admin' : pin === String(pins.captain || '') ? 'captain' : pin === String(pins.player || '') ? 'player' : '';
+  if (!role) {
+    cache.put('pinfail', String(fails + 1), 900); Utilities.sleep(1500);
+    return { error: pin ? 'Špatný PIN.' : 'Zadej PIN.' };
+  }
+  const caps = ctx.cfg.captains, admins = ctx.cfg.admins;
+  const allowed = p => String(p.active) !== 'ne' && (role === 'player' || (role === 'admin' ? admins.indexOf(String(p.id)) >= 0 : TEAMS.some(t => caps[t] === String(p.id))));
+  if (b.op === 'who') {
+    return { role: role, who: ctx.PT.rows.filter(allowed).map(p => ({ id: String(p.id), name: String(p.name), nick: String(p.nick || '') })).sort((x, y) => x.name.localeCompare(y.name, 'cs')) };
+  }
+  const me = ctx.PT.rows.find(p => String(p.id) === String(b.u || ''));
+  if (!me || !allowed(me)) return { error: role === 'player' ? 'Vyber své jméno znovu.' : 'Tento PIN patří jiné roli, vyber své jméno znovu.' };
+  return { me: me, role: role };
+}
+
+function userOp_(ctx, me, b, role) {
   const myId = String(me.id);
-  const admin = ctx.cfg.admins.indexOf(myId) >= 0;
-  const canTeam = t => admin || ctx.cfg.captains[t] === myId;
+  const admin = role === 'admin';
+  const canTeam = t => admin || (role === 'captain' && ctx.cfg.captains[t] === myId);
   const pRow = id => ctx.PT.rows.find(p => String(p.id) === String(id));
   const match = mid => { const m = ctx.matches.find(x => x.id === String(mid)); if (!m) throw new Error('Zápas nenalezen'); return m; };
   const lineupOf = mid => { const r = ctx.LT.rows.find(x => String(x.mid) === mid); return r ? J(r.data, {}) : {}; };
@@ -296,7 +323,7 @@ function userOp_(ctx, me, b) {
       return;
     }
     case 'requestSync': {
-      if (!admin && !TEAMS.some(t => ctx.cfg.captains[t] === myId)) throw new Error('Jen pro vedoucí');
+      if (!admin && !TEAMS.some(t => canTeam(t))) throw new Error('Jen pro vedoucí');
       props_().setProperty('syncReq', String(now));
       log_(ctx.H, myId, 'pozadavek-aktualizace', '', '', '', '');
       return;
@@ -309,7 +336,6 @@ function userOp_(ctx, me, b) {
       if ('el' in b) { const el = (b.el || []).filter(x => TEAMS.indexOf(x) >= 0).sort().join(','); log_(ctx.H, myId, 'soupiska', '', p.id, p.el, el); ctx.PT.set(p, 'el', el); }
       if ('str' in b) ctx.PT.set(p, 'str', Math.max(0, Math.min(4000, Number(b.str) || 0)));
       if ('active' in b) { ctx.PT.set(p, 'active', b.active ? '' : 'ne'); log_(ctx.H, myId, b.active ? 'hrac-vracen' : 'hrac-odebran', '', p.id, '', ''); }
-      if (b.newToken) { ctx.PT.set(p, 'token', newToken_()); log_(ctx.H, myId, 'novy-odkaz', '', p.id, '', ''); }
       return;
     }
     case 'addPlayer': {
@@ -317,8 +343,17 @@ function userOp_(ctx, me, b) {
       const name = clean_(b.name, 40); if (!name) throw new Error('Chybí jméno');
       const id = /^s\d{1,8}$/.test(String(b.id || '')) ? String(b.id) : newId_('p');
       if (pRow(id)) throw new Error('Hráč už existuje');
-      ctx.PT.add({ id: id, name: name, nick: '', str: Math.max(0, Math.min(4000, Number(b.str) || 1000)), el: (b.el || ['C']).filter(x => TEAMS.indexOf(x) >= 0).join(','), a: '{}', born: Number(b.born) || '', token: newToken_(), email: '', active: '', odp: '{}' });
+      ctx.PT.add({ id: id, name: name, nick: '', str: Math.max(0, Math.min(4000, Number(b.str) || 1000)), el: (b.el || ['C']).filter(x => TEAMS.indexOf(x) >= 0).join(','), a: '{}', born: Number(b.born) || '', token: '', email: '', active: '', odp: '{}' });
       log_(ctx.H, myId, 'hrac-pridan', '', id, '', name);
+      return;
+    }
+    case 'pins': {
+      needAdmin();
+      const n = { player: String(b.player || ''), captain: String(b.captain || ''), admin: String(b.admin || '') };
+      if (!/^\d{4,8}$/.test(n.player) || !/^\d{6,8}$/.test(n.captain) || !/^\d{6,8}$/.test(n.admin)) throw new Error('PIN hráče má 4–8 číslic, PIN vedoucího a správce 6–8 číslic');
+      if (n.player === n.captain || n.player === n.admin || n.captain === n.admin) throw new Error('Každá role musí mít jiný PIN');
+      props_().setProperty('pins', JSON.stringify(n));
+      log_(ctx.H, myId, 'piny', '', '', '', 'změněny');
       return;
     }
     case 'captains': {
@@ -484,7 +519,6 @@ function migrate() {
       else if (byDate[k]) byDate[k].forEach(m => { const id = map[m[0] + '-' + m[1] + '-' + m[2]]; if (el.indexOf(m[0]) >= 0 && !odp[id] && !a[m[0] + '-' + m[1] + '-' + m[2]]) odp[id] = { v: v, t: now, by: String(p.id) }; });
     });
     PT.set(p, 'odp', JSON.stringify(odp));
-    if (!p.token) PT.set(p, 'token', newToken_());
   });
 
   const oldL = ss_().getSheetByName('sestavy'), LT = table_(S.L, LCOLS);

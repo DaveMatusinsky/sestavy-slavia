@@ -6,7 +6,7 @@ Stránka pro sestavy družstev A, B a C: hráči odpovídají Můžu / Nemůžu,
 
 - `index.html` – stránka na GitHub Pages (mobil, čeština).
 - `Code.gs` – Google Apps Script nad Google tabulkou (listy `hraci`, `zapasy`, `sestavy2`, `auta2`, `historie`).
-- Přihlášení: každý hráč má osobní odkaz s tokenem. Bez platného odkazu skript nevrací žádná data. Správce odkazy rozesílá a může je kdykoli zneplatnit.
+- Přihlášení: jeden společný odkaz a tři PINy (hráč, vedoucí, správce) ve vlastnosti skriptu `pins`. Po zadání PINu si hráč vybere své jméno. PIN vedoucího platí jen pro vedoucí, PIN správce jen pro správce. Bez platného PINu skript nevrací žádná data; po 15 špatných pokusech se přihlašování na 15 minut zastaví. PINy mění správce v aplikaci.
 - Role: hráč, vedoucí družstva, správce. Vedoucí a správci jsou ve vlastnostech skriptu (`captains`, `admins`).
 - Zápasy mají stálé ID, takže po přeložení zůstanou odpovědi i sestava; hráč dostane výzvu k potvrzení.
 - Uzávěrka odpovědí je 24 hodin před zápasem, pak se automatické střídání zastaví a sestavu mění jen vedoucí.

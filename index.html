@@ -97,6 +97,8 @@ tr.click{cursor:pointer}
 .tb button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
 .login{max-width:440px;margin:60px auto;text-align:center}
 .login h2{font-size:30px;margin-bottom:10px}
+.pick{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px 0}
+.pick .mini{min-height:44px}
 footer{font-size:13px;color:var(--mut);padding:0 0 30px}
 footer button{border:0;background:none;text-decoration:underline;color:inherit;padding:0;font-size:13px}
 </style>
@@ -113,7 +115,7 @@ footer button{border:0;background:none;text-decoration:underline;color:inherit;p
 <script>
 {
 const API='https://script.google.com/macros/s/AKfycbyx1NST2Ub61oLPxBgTvEhjTy8mTyZhJQLOPuPYtDgyPwgn23eoKryq4OiFb-qCTxzMHA/exec';
-const TK='slavia-t';
+const TK='slavia-s';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
@@ -126,11 +128,11 @@ const ft=ms=>{const d=new Date(+ms||ms);return isNaN(d)?'':`${d.getDate()}. ${d.
 const mon=d=>{const x=new Date(d+'T12:00');x.setDate(x.getDate()-((x.getDay()+6)%7));return key(x)};
 const plus=(d,n)=>{const x=new Date(d+'T12:00');x.setDate(x.getDate()+n);return key(x)};
 
-let T='';try{T=localStorage.getItem(TK)||''}catch(e){}
-function readHash(){const hm=location.hash.match(/t=([A-Za-z0-9]{16,64})/);
-  if(hm){T=hm[1];try{localStorage.setItem(TK,T)}catch(e){}history.replaceState(null,'',location.pathname+location.search);return true}}
-readHash();
-addEventListener('hashchange',()=>{if(readHash()){S=null;pull()}});
+// přihlášení: PIN role + vybrané jméno, telefon si je pamatuje
+let SES={};try{SES=JSON.parse(localStorage.getItem(TK)||'{}')||{}}catch(e){}
+const saveSes=()=>{try{SES.pin?localStorage.setItem(TK,JSON.stringify(SES)):localStorage.removeItem(TK)}catch(e){}};
+try{localStorage.removeItem('slavia-t');localStorage.removeItem('slavia-pin')}catch(e){}
+if(location.hash)history.replaceState(null,'',location.pathname+location.search);
 
 let S=null,view='z',WEEKS=[],wi=-1,editing=null,busy=0,statTeam='',statSort={k:'z',d:-1},statPid='',delArm='';
 const P=id=>S.players.find(p=>p.id===id);
@@ -177,11 +179,11 @@ const clash=(m,pid)=>S.matches.filter(x=>x.id!==m.id&&!x.gone&&x.date===m.date&&
 
 /* ---------- server ---------- */
 async function call(body){
-  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({...body,t:T})});
+  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({...body,pin:SES.pin,u:SES.u})});
   return r.json();
 }
 async function pull(){
-  if(!T)return login();
+  if(!SES.pin||!SES.u)return login();
   if(busy||editing)return;
   try{const j=await call({op:'state'});if(busy)return;if(j.login)return login(j.error);if(j.ok)apply(j)}
   catch(e){if(!S)login('Data se nepodařilo načíst. Zkontroluj připojení a obnov stránku.',true)}
@@ -204,11 +206,31 @@ function apply(j){
 }
 let tt;function toast(t){const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('on'),2600)}
 
+let WHO=null;
 function login(err,net){
   S=null;$('tabs').innerHTML='';$('who').textContent='';$('foot').innerHTML='';
-  if(!net&&err){T='';try{localStorage.removeItem(TK)}catch(e){}}
-  $('app').innerHTML=`<div class="login"><h2>Jen pro hráče Slavie</h2><p>Otevři svůj osobní odkaz, který ti poslal správce do WhatsAppu. Odkaz je jen tvůj, nikomu ho nepřeposílej.</p>${err?`<p class="warn">${esc(err)}</p>`:''}</div>`;
+  if(!net&&err){SES={};saveSes()}
+  if(WHO&&!err){
+    $('app').innerHTML=`<div class="login"><h2>Kdo jsi?</h2><p class="mut">${WHO.role==='admin'?'PIN správce':WHO.role==='captain'?'PIN vedoucího':'Hráčský PIN'} je správně. Vyber své jméno, telefon si ho zapamatuje.</p><div class="pick">${WHO.players.map(p=>`<button class="mini" data-pick="${esc(p.id)}">${esc(p.nick?p.nick+' · '+p.name:p.name)}</button>`).join('')}</div><p><button class="mini" data-pick="">Jiný PIN</button></p></div>`;
+    return;
+  }
+  $('app').innerHTML=`<form class="login" id="pinF"><h2>Jen pro hráče Slavie</h2><p>Zadej PIN ze skupiny. Vedoucí a správce zadají svůj PIN pro vedoucí, resp. správce.</p><input id="pinIn" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="PIN" style="text-align:center;font-size:24px;letter-spacing:.3em;max-width:220px"><div class="row" style="justify-content:center"><button class="btn">Pokračovat</button></div>${err?`<p class="warn">${esc(err)}</p>`:''}</form>`;
+  setTimeout(()=>$('pinIn')&&$('pinIn').focus(),50);
 }
+document.addEventListener('submit',async e=>{
+  if(e.target.id!=='pinF')return;e.preventDefault();
+  const pin=$('pinIn').value.trim();if(!pin)return;
+  try{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'who',pin})});const j=await r.json();
+    if(!j.ok){WHO=null;return login(j.error||'Špatný PIN.',true)}
+    if(!j.players.length)return login('Pro tuhle roli zatím nikdo není nastavený.',true);
+    WHO={...j,pin};login();
+  }catch(err){login('Nepodařilo se ověřit, zkontroluj připojení.',true)}
+});
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-pick]');if(!b)return;
+  if(!b.dataset.pick||!WHO){WHO=null;login();return}
+  SES={pin:WHO.pin,u:b.dataset.pick};WHO=null;saveSes();$('app').innerHTML='<div class="empty">Načítám…</div>';pull();
+});
 
 /* ---------- vykreslení ---------- */
 function render(){
@@ -218,7 +240,7 @@ function render(){
   const tabs=[['z','Zápasy'],['s','Statistiky']].concat(S.me.admin?[['a','Správa']]:[]);
   $('tabs').innerHTML=tabs.map(([k,l])=>`<button role="tab" data-v="${k}" aria-selected="${view===k}">${l}</button>`).join('');
   const sa=S.syncAt?ft(new Date(S.syncAt)):'zatím ne';
-  $('foot').innerHTML=`Rozpis a STR ze STISu, poslední aktualizace ${esc(sa)}.${isCap()?` <button data-a="sync">Aktualizovat</button>`:''}${S.syncReq&&(!S.syncAt||+S.syncReq>new Date(S.syncAt).getTime())?' Požadavek na aktualizaci čeká.':''} · <button data-a="logout">Odhlásit</button>`;
+  $('foot').innerHTML=`Rozpis a STR ze STISu, poslední aktualizace ${esc(sa)}.${isCap()?` <button data-a="sync">Aktualizovat</button>`:''}${S.syncReq&&(!S.syncAt||+S.syncReq>new Date(S.syncAt).getTime())?' Požadavek na aktualizaci čeká.':''} · <button data-a="logout">Odhlásit / jiný hráč</button>`;
   $('app').innerHTML=view==='s'?statsView():view==='a'&&S.me.admin?adminView():matchesView();
 }
 
@@ -308,7 +330,7 @@ function message(){
     const b=L?L.bench.map(nk).join(', '):'';
     const car=m.home?'':` – auto: ${(S.cars[m.id]||[]).map(nk).join(', ')||'zatím nikdo'}`;
     return `*${m.team} ${dn(m.date)} ${fd(m.date)} ${m.time}* (${m.home?'doma':'venku'}, ${m.opp}): ${ln}${b?` (náhradníci: ${b})`:''}${car}`});
-  return `Sestavy na týden ${fd(w)}–${fd(plus(w,6))}\nOdpovídejte Můžu / Nemůžu ve svém odkazu, (?) = ještě nepotvrdil.\n\n${lines.join('\n')}`;
+  return `Sestavy na týden ${fd(w)}–${fd(plus(w,6))}\nOdpovídejte Můžu / Nemůžu v aplikaci, (?) = ještě nepotvrdil.\n\n${lines.join('\n')}`;
 }
 
 /* ---------- statistiky ---------- */
@@ -357,14 +379,14 @@ function csv(rows,name){
 /* ---------- správa ---------- */
 function adminView(){
   const act=S.players.filter(p=>p.active).sort((a,b)=>b.str-a.str);
-  const link=p=>location.origin+location.pathname+'#t='+p.token;
-  let h=`<div class="card"><h3 style="font-size:24px;margin-bottom:8px">Vedoucí družstev</h3><div class="ed" id="capF">${['A','B','C'].map(t=>`<label>Družstvo ${t}<select data-t="${t}"><option value="">–</option>${act.map(p=>`<option value="${p.id}"${S.captains[t]===p.id?' selected':''}>${esc(nick(p))}</option>`).join('')}</select></label>`).join('')}<div class="row"><button class="btn" data-a="caps">Uložit vedoucí</button></div></div></div>`;
-  h+=`<div class="card"><h3 style="font-size:24px">Hráči a osobní odkazy</h3><p class="mut">Každý hráč dostane vlastní odkaz, kterým se přihlásí. Pošli ho přes WhatsApp jen jemu. Když odkaz unikne, vytvoř nový, starý přestane platit. E-mail slouží k upozorněním pro vedoucí a správce.</p>`
+  const pins=S.pins||{};
+  let h=`<div class="card"><h3 style="font-size:24px;margin-bottom:8px">PINy</h3><p class="mut">Hráčský PIN pošli do skupiny, PIN vedoucího jen vedoucím, PIN správce nikomu dalšímu. Po změně se všichni s tou rolí musí přihlásit znovu.</p><div class="ed" id="pinsF"><label>Hráči<input data-p="player" value="${esc(pins.player||'')}" inputmode="numeric" maxlength="8"></label><label>Vedoucí<input data-p="captain" value="${esc(pins.captain||'')}" inputmode="numeric" maxlength="8"></label><label>Správce<input data-p="admin" value="${esc(pins.admin||'')}" inputmode="numeric" maxlength="8"></label><div class="row"><button class="btn" data-a="pins">Uložit PINy</button><button class="btn g" data-a="invite">Zkopírovat pozvánku do skupiny</button></div></div></div>`;
+  h+=`<div class="card"><h3 style="font-size:24px;margin-bottom:8px">Vedoucí družstev</h3><div class="ed" id="capF">${['A','B','C'].map(t=>`<label>Družstvo ${t}<select data-t="${t}"><option value="">–</option>${act.map(p=>`<option value="${p.id}"${S.captains[t]===p.id?' selected':''}>${esc(nick(p))}</option>`).join('')}</select></label>`).join('')}<div class="row"><button class="btn" data-a="caps">Uložit vedoucí</button></div></div></div>`;
+  h+=`<div class="card"><h3 style="font-size:24px">Hráči</h3><p class="mut">Přezdívka se ukazuje v sestavách a ve zprávě. E-mail slouží k upozorněním pro vedoucí a správce.</p>`
    +S.players.slice().sort((a,b)=>(b.active-a.active)||(b.str-a.str)).map(p=>`<div class="pr" data-id="${p.id}"><div class="l1"><b>${esc(p.name)}</b><span class="mut">${p.str}${p.drive?' · řídí':''}</span>${p.active?'':'<span class="badge">odebrán</span>'}</div>
      ${p.active?`<div class="l2"><input data-k="nick" value="${esc(p.nick)}" placeholder="Přezdívka" aria-label="Přezdívka ${esc(p.name)}" maxlength="20"><input type="email" data-k="email" value="${esc(p.email||'')}" placeholder="E-mail (nepovinné)" aria-label="E-mail ${esc(p.name)}"></div>
      <div class="l1"><span class="tb">${['A','B','C'].map(t=>`<button data-a="el" data-t="${t}" aria-pressed="${p.el.includes(t)}" aria-label="Soupiska ${t}">${t}</button>`).join('')}</span>
-     <button class="mini" data-a="lnk" data-u="${esc(link(p))}">Kopírovat odkaz</button><a class="mini" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Ahoj ${nick(p)}, tady je tvůj osobní odkaz na sestavy Slavie. Je jen pro tebe, nepřeposílej ho: ${link(p)}`)}">WhatsApp</a>
-     <button class="mini" data-a="tok">${delArm==='tok'+p.id?'Opravdu nový?':'Nový odkaz'}</button><button class="mini" data-a="rm">${delArm==='rm'+p.id?'Opravdu odebrat?':'Odebrat'}</button></div>`
+     <button class="mini" data-a="rm">${delArm==='rm'+p.id?'Opravdu odebrat?':'Odebrat'}</button></div>`
      :`<div class="l1"><button class="mini" data-a="back">Vrátit na soupisku</button></div>`}</div>`).join('')
    +`<form class="ed" id="addF" style="margin-top:14px"><b>Přidat hráče</b><label>Jméno<input id="addN" placeholder="Příjmení Jméno" maxlength="40"></label><label>ID ze STISu<input id="addI" placeholder="např. 74214 (nepovinné)" inputmode="numeric" maxlength="8"></label><label>STR<input id="addS" inputmode="numeric" maxlength="4"></label><label>Družstvo<select id="addT"><option>C</option><option>B</option><option>A</option></select></label><div class="row"><button class="btn">Přidat</button></div></form></div>`;
   return h;
@@ -374,8 +396,8 @@ function adminView(){
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b||!S)return;
   const a=b.dataset.a,mid=b.dataset.mid,m=mid&&S.matches.find(x=>x.id===mid);
-  if(a!=='clear'&&a!=='tok'&&a!=='rm')delArm='';
-  if(a==='logout'){T='';try{localStorage.removeItem(TK)}catch(e){}login();return}
+  if(a!=='clear'&&a!=='rm')delArm='';
+  if(a==='logout'){SES={};saveSes();login();return}
   if(a==='sync'){act({op:'requestSync'},null,'Požadavek odeslán, data se obnoví při nejbližší aktualizaci.');return}
   if(a==='prev'&&wi>0){wi--;editing=null;render();scrollTo(0,0)}
   if(a==='next'&&wi<WEEKS.length-1){wi++;editing=null;render();scrollTo(0,0)}
@@ -407,8 +429,10 @@ document.addEventListener('click',e=>{
   if(a==='caps'){const c={};$('capF').querySelectorAll('select').forEach(s=>{if(s.value)c[s.dataset.t]=s.value});act({op:'captains',captains:c},null,'Vedoucí uloženi')}
   const pr=b.closest('.pr'),id=pr&&pr.dataset.id,p=id&&P(id);
   if(a==='el'&&p){const s=new Set(p.el),t=b.dataset.t;s.has(t)?s.delete(t):s.add(t);const el=[...s].sort();act({op:'player',id,el},()=>{p.el=el})}
-  if(a==='lnk'){navigator.clipboard.writeText(b.dataset.u).then(()=>toast('Odkaz zkopírován'),()=>prompt('Odkaz:',b.dataset.u))}
-  if(a==='tok'&&p){if(delArm!=='tok'+id){delArm='tok'+id;render();return}delArm='';act({op:'player',id,newToken:true},null,'Nový odkaz vytvořen, starý už neplatí')}
+  if(a==='pins'){const o={op:'pins'};$('pinsF').querySelectorAll('input').forEach(i=>o[i.dataset.p]=i.value.trim());
+    act(o,null,'PINy uloženy').then(()=>{if(S&&S.pins&&S.pins.admin&&S.pins.admin!==SES.pin){SES.pin=S.pins.admin;saveSes()}})}
+  if(a==='invite'){const t=`Sestavy Slavie: ${location.origin+location.pathname}\nHráčský PIN: ${(S.pins||{}).player||''}\nPo zadání PINu si vyber své jméno a u každého zápasu klikni Můžu / Nemůžu.`;
+    navigator.clipboard.writeText(t).then(()=>toast('Pozvánka zkopírována, vlož ji do skupiny.'),()=>prompt('Zkopíruj text:',t))}
   if(a==='rm'&&p){if(delArm!=='rm'+id){delArm='rm'+id;render();return}delArm='';act({op:'player',id,active:false},()=>{p.active=false},'Hráč odebrán, statistiky zůstávají')}
   if(a==='back'&&p)act({op:'player',id,active:true},()=>{p.active=true});
 });
