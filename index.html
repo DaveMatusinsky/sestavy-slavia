@@ -430,7 +430,7 @@ function adminView(){
 /* ---------- události ---------- */
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b||!S)return;
-  const a=b.dataset.a,mid=b.dataset.mid,m=mid&&S.matches.find(x=>x.id===mid);
+  const a=b.dataset.a,edc=b.closest('.ed'),mid=b.dataset.mid||(edc&&edc.dataset.mid),m=mid&&S.matches.find(x=>x.id===mid);
   if(a!=='clear'&&a!=='rm')delArm='';
   if(a==='logout'){SES={};saveSes();login();return}
   if(a==='sync'){act({op:'requestSync'},null,'Požadavek odeslán, data se obnoví při nejbližší aktualizaci.');return}
@@ -489,7 +489,7 @@ document.addEventListener('submit',e=>{
 });
 
 pull();
-setInterval(pull,30000);
+setInterval(pull,60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()});
 }
 </script>

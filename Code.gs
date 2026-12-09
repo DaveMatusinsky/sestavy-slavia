@@ -204,8 +204,10 @@ function doGet() { return json_({ ok: false, login: true, error: 'Otevři svůj 
 function doPost(e) {
   let b;
   try { b = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'Špatný požadavek' }); }
+  // čtení (state, who) běží bez zámku, aby se zápisy nezdržovaly ve frontě za čtením
+  const write = b.key || (b.op && b.op !== 'state' && b.op !== 'who');
   const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  if (write && !lock.tryLock(25000)) return json_({ ok: false, error: 'Server je zrovna vytížený, zkus to za chvíli znovu.' });
   try {
     const ctx = ctx_();
     const key = props_().getProperty('syncKey') || '';
@@ -218,14 +220,13 @@ function doPost(e) {
     const a = auth_(ctx, b);
     if (a.error) return json_({ ok: false, login: true, error: a.error });
     if (b.op === 'who') return json_({ ok: true, role: a.role, players: a.who });
-    freezeAll_(ctx);
-    if (b.op && b.op !== 'state') userOp_(ctx, a.me, b, a.role);
+    if (write) { freezeAll_(ctx); userOp_(ctx, a.me, b, a.role); }
     flushLog_(ctx.H);
     return json_(state_(ctx, a.me, false, a.role));
   } catch (err) {
     return json_({ ok: false, error: String(err.message || err) });
   } finally {
-    lock.releaseLock();
+    if (write) lock.releaseLock();
   }
 }
 
