@@ -159,7 +159,7 @@ function eff(lu,a){
     if(s){used[s]=1;return{p:s,for:p}}
     return{p:'',for:p};
   });
-  return{slots,bench:subs.filter(x=>x&&!used[x])};
+  return{slots,bench:subs.filter(x=>x&&!used[x]&&!main.includes(x))};
 }
 function lineup(m){
   const lu=S.lineups[m.id];if(!lu||!lu.prop)return null;
@@ -320,7 +320,7 @@ function card(m,small){
     const tagA=pid=>{const v=ans(m.id,pid);return v==='y'?'<span class="tag ok">může</span>':v==='n'?'<span class="tag x">nemůže</span>':'<span class="tag x">nepotvrzený</span>'};
     h+=`<ol class="ln">${L.slots.map(s=>s.p?`<li>${esc(nk(s.p))} ${s.for?`<span class="tag sub">za ${esc(nk(s.for))}</span>`:''}${tagA(s.p)}${clash(m,s.p).length?' <span class="tag x">jiný zápas do 3 h</span>':''}<span class="s">${P(s.p)?.str||''}</span></li>`:`<li class="gap">prázdné místo${s.for?` (za ${esc(nk(s.for))})`:''}</li>`).join('')}</ol>`;
     const bench=L.frozen?L.bench:(L.lu.prop.subs||[]).map((p,i)=>p&&!L.slots.some(s=>s.p===p)?p:'').filter(Boolean);
-    const subsAll=(L.frozen?L.bench:L.lu.prop.subs||[]);
+    const subsAll=(L.frozen?L.bench:(L.lu.prop.subs||[]).map(p=>(L.lu.prop.main||[]).includes(p)?'':p));
     h+=`<div class="subs">Náhradníci: ${subsAll.filter(Boolean).length?subsAll.map((p,i)=>p?`N${i+1} <b>${esc(nk(p))}</b> ${L.slots.some(s=>s.p===p)?'<span class="tag sub">nastoupil</span>':tagA(p)}`:'').filter(Boolean).join(' · '):'–'}</div>`;
     if(L.frozen)h+=`<p class="mut" style="margin:6px 0 0">Po uzávěrce, sestavu mění jen vedoucí.</p>`;
     const subsLog=S.history.filter(x=>x.mid===m.id&&x.typ==='stridani'&&x.na.includes('>'));
@@ -341,6 +341,7 @@ function editor(m){
   const L=lineup(m),el=elig(m.team);
   const cur=L?[...L.slots.map(s=>s.p),...(L.frozen?L.bench:L.lu.prop.subs||[])]:[];
   if(L&&!L.frozen)for(let i=0;i<4;i++)cur[i]=(L.lu.prop.main||[])[i]||'';
+  for(let i=4;i<6;i++)if(cur[i]&&cur.slice(0,4).includes(cur[i]))cur[i]='';
   if(EDV[m.id])EDV[m.id].forEach((v,i)=>cur[i]=v);
   const at=v=>v==='y'?'může':v==='n'?'NEMŮŽE':'bez odpovědi';
   const sel=(i)=>`<select data-i="${i}"><option value="">–</option>${el.map(p=>`<option value="${p.id}"${cur[i]===p.id?' selected':''}>${esc(nick(p))} · ${p.str} · ${at(ans(m.id,p.id))}${clash(m,p.id).length?' · jiný zápas do 3 h':''}</option>`).join('')}</select>`;

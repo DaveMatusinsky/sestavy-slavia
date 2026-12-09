@@ -108,7 +108,7 @@ function eff_(lu, ans) {
     if (s) { used[s] = 1; return { p: s, for: p }; }
     return { p: '', for: p };
   });
-  return { slots: slots, bench: subs.filter(x => x && !used[x]) };
+  return { slots: slots, bench: subs.filter(x => x && !used[x] && main.indexOf(x) < 0) };
 }
 
 function log_(H, by, typ, mid, pid, z, na) {
