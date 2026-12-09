@@ -138,6 +138,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const pad=n=>String(n).padStart(2,'0');
 const key=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const mins=t=>{const[h,m]=t.split(':');return h*60+ +m};
+const COMP={A:'Divize',B:'KS I. tř.',C:'OP I. tř.'};
 const DAYN=['neděle','pondělí','úterý','středa','čtvrtek','pátek','sobota'];
 const dn=d=>DAYN[new Date(d+'T12:00').getDay()];
 const fd=d=>{const x=new Date(d+'T12:00');return `${x.getDate()}. ${x.getMonth()+1}.`};
@@ -310,7 +311,7 @@ function compact(m){
   const dis=now>=start(m)||(now>=dl(m)&&!canTeam(m.team));
   const filled=L?L.slots.filter(s=>s.p).length:0,empty=L&&L.slots.some(s=>!s.p);
   const rl=el?role(m,me):'';
-  return `<div class="card cmp${m.gone?' gone':''}"><div class="hd" data-a="open" data-mid="${m.id}" role="button" tabindex="0" style="cursor:pointer"><span class="t">${m.team}</span><div style="flex:1"><h3>${dn(m.date).slice(0,2)} ${fd(m.date)} · ${esc(m.time)}</h3><div class="vs">${m.home?'Doma':'Venku'} · ${esc(m.opp)}${m.gone?' <span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div>
+  return `<div class="card cmp${m.gone?' gone':''}"><div class="hd" data-a="open" data-mid="${m.id}" role="button" tabindex="0" style="cursor:pointer"><span class="t">${m.team}</span><div style="flex:1"><h3>${dn(m.date).slice(0,2)} ${fd(m.date)} · ${esc(m.time)}</h3><div class="vs">${COMP[m.team]} · ${m.home?'Doma':'Venku'} · ${esc(m.opp)}${m.gone?' <span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div>
     <div class="vs">${m.gone?'':L?`Sestava ${filled}/4${empty?' <span class="tag x">chybí hráč</span>':''}${rl?' · '+esc(rl):''}`:'Sestava zatím není'}${m.played?` · hráli: ${m.played.map(nk).map(esc).join(', ')}`:''}</div></div><span class="mut" aria-hidden="true">›</span></div>
     ${el&&!m.gone?`<div class="row" style="margin-top:8px"><span class="mut" style="flex:1">Ty: ${v==='y'?'můžeš':v==='n'?'nemůžeš':'bez odpovědi'}</span><span class="sm"><button class="yn" data-a="ans" data-mid="${m.id}" data-v="y" aria-pressed="${v==='y'}" ${dis?'disabled':''}>Můžu</button> <button class="yn" data-a="ans" data-mid="${m.id}" data-v="n" aria-pressed="${v==='n'}" ${dis?'disabled':''}>Nemůžu</button></span></div>`:''}</div>`;
 }
@@ -318,7 +319,7 @@ function compact(m){
 function card(m,small){
   if(small&&editing!==m.id&&editing!=='car:'+m.id)return compact(m);
   const now=Date.now(),me=S.me.id,cap=canTeam(m.team),past=now>=start(m),locked=now>=dl(m);
-  const head=`<div class="hd"><span class="t">${m.team}</span><div><h3>${dn(m.date)} ${fd(m.date)} · ${esc(m.time)}</h3><div class="vs">${m.home?'Doma':'Venku'} · ${esc(m.opp)} ${m.gone?'<span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div></div></div>`;
+  const head=`<div class="hd"><span class="t">${m.team}</span><div><h3>${dn(m.date)} ${fd(m.date)} · ${esc(m.time)}</h3><div class="vs">${COMP[m.team]} · ${m.home?'Doma':'Venku'} · ${esc(m.opp)} ${m.gone?'<span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div></div></div>`;
   if(m.gone)return `<div class="card gone">${head}</div>`;
   if(editing===m.id)return `<div class="card">${head}${editor(m)}</div>`;
   let h=FT.per!=='week'?`<div data-a="open" data-mid="${m.id}" role="button" tabindex="0" style="cursor:pointer">${head}</div>`:head;
@@ -381,7 +382,7 @@ function message(w){
     const ln=L?L.slots.map(s=>s.p?nk(s.p)+(ans(m.id,s.p)==='y'?'':' (?)'):'–').join(', '):'sestava zatím není';
     const b=L?L.bench.map(nk).join(', '):'';
     const car=m.home?'':` – auto: ${(S.cars[m.id]||[]).map(nk).join(', ')||'zatím nikdo'}`;
-    return `*${m.team} ${dn(m.date)} ${fd(m.date)} ${m.time}* (${m.home?'doma':'venku'}, ${m.opp}): ${ln}${b?` (náhradníci: ${b})`:''}${car}`});
+    return `*${m.team} (${COMP[m.team]}) ${dn(m.date)} ${fd(m.date)} ${m.time}* (${m.home?'doma':'venku'}, ${m.opp}): ${ln}${b?` (náhradníci: ${b})`:''}${car}`});
   return `Sestavy na týden ${fd(w)}–${fd(plus(w,6))}\nOdpovídejte Můžu / Nemůžu v aplikaci, (?) = ještě nepotvrdil.\n\n${lines.join('\n')}`;
 }
 
