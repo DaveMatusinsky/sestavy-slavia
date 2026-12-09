@@ -257,7 +257,7 @@ function auth_(ctx, b) {
 function userOp_(ctx, me, b, role) {
   const myId = String(me.id);
   const admin = role === 'admin';
-  const canTeam = t => admin || (role === 'captain' && ctx.cfg.captains[t] === myId);
+  const canTeam = t => admin || role === 'captain'; // každý vedoucí může sestavovat všechna družstva
   const pRow = id => ctx.PT.rows.find(p => String(p.id) === String(id));
   const match = mid => { const m = ctx.matches.find(x => x.id === String(mid)); if (!m) throw new Error('Zápas nenalezen'); return m; };
   const lineupOf = mid => { const r = ctx.LT.rows.find(x => String(x.mid) === mid); return r ? J(r.data, {}) : {}; };

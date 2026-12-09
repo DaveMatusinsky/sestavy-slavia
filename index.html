@@ -143,7 +143,7 @@ const nick=p=>p?(p.nick||String(p.name).split(' ')[0]):'?';
 const nk=id=>nick(P(id));
 const start=m=>new Date(m.date+'T'+m.time).getTime();
 const dl=m=>start(m)-S.deadlineH*3600e3;
-const canTeam=t=>S.me.admin||S.me.cap.includes(t);
+const canTeam=t=>S.me.admin||S.me.role==='captain';
 const isCap=()=>S.me.admin||S.me.cap.length>0;
 const elig=t=>S.players.filter(p=>p.active&&p.el.includes(t)).sort((a,b)=>b.str-a.str);
 const rec=(mid,pid)=>(S.answers[mid]||{})[pid]||null;
@@ -333,10 +333,6 @@ function card(m,small){
     else h+=`<div class="car"><span>Auto: ${drv.length?`<b>${drv.map(id=>esc(nk(id))).join(', ')}</b>`:'<span class="warn">zatím nikdo</span>'}</span>${past?'':`<button class="mini" data-a="car" data-mid="${m.id}">${drv.length?'Změnit':'Vezmu auto'}</button>`}</div>`;
   }
   if(cap)h+=`<div class="row"><button class="mini" data-a="edit" data-mid="${m.id}">${L?'Upravit sestavu':'Sestavit'}</button>${L&&!locked?`<button class="mini" data-a="clear" data-mid="${m.id}">${delArm===m.id?'Opravdu smazat?':'Smazat sestavu'}</button>`:''}</div>`;
-  // odpovědi hráčů
-  const el=elig(m.team),yes=el.filter(p=>ans(m.id,p.id)==='y').length,no=el.filter(p=>ans(m.id,p.id)==='n').length;
-  h+=`<details class="sec" data-k="${m.id}"${openD.has(m.id)?' open':''}><summary>Odpovědi: ${yes} může, ${no} nemůže, ${el.length-yes-no} bez odpovědi</summary>${el.map(p=>{const v=ans(m.id,p.id);
-    return `<div class="al"><span>${esc(nick(p))} <span class="mut">${p.str}</span></span><span class="r">${cap&&!past?`<span class="sm"><button class="yn" data-a="ans" data-pid="${p.id}" data-mid="${m.id}" data-v="y" aria-pressed="${v==='y'}">Může</button> <button class="yn" data-a="ans" data-pid="${p.id}" data-mid="${m.id}" data-v="n" aria-pressed="${v==='n'}">Nemůže</button></span>`:v==='y'?'<span class="tag ok">může</span>':v==='n'?'<span class="tag x">nemůže</span>':'<span class="mut">–</span>'}</span></div>`}).join('')}</details>`;
   return `<div class="card">${h}</div>`;
 }
 const openD=new Set();
@@ -345,13 +341,17 @@ function editor(m){
   const L=lineup(m),el=elig(m.team);
   const cur=L?[...L.slots.map(s=>s.p),...(L.frozen?L.bench:L.lu.prop.subs||[])]:[];
   if(L&&!L.frozen)for(let i=0;i<4;i++)cur[i]=(L.lu.prop.main||[])[i]||'';
+  if(EDV[m.id])EDV[m.id].forEach((v,i)=>cur[i]=v);
   const at=v=>v==='y'?'může':v==='n'?'NEMŮŽE':'bez odpovědi';
   const sel=(i)=>`<select data-i="${i}"><option value="">–</option>${el.map(p=>`<option value="${p.id}"${cur[i]===p.id?' selected':''}>${esc(nick(p))} · ${p.str} · ${at(ans(m.id,p.id))}${clash(m,p.id).length?' · jiný zápas do 3 h':''}</option>`).join('')}</select>`;
   return `<div class="ed" data-mid="${m.id}">${Date.now()>=dl(m)?'<p class="warn" style="margin:0">Po uzávěrce: změny se uloží přímo, automatické střídání už neběží.</p>':''}
     ${[0,1,2,3].map(i=>`<label>Hráč ${i+1}${sel(i)}</label>`).join('')}<div class="sep"></div>${[4,5].map(i=>`<label>N${i-3}${sel(i)}</label>`).join('')}
     <p class="mut" style="margin:0">Když hráč v základu dá Nemůžu, nastoupí N1, případně N2, pokud dal Můžu.</p>
-    <div class="warn" id="edErr"></div><div class="row"><button class="btn" data-a="save">Uložit sestavu</button><button class="btn g" data-a="cancel">Zrušit</button></div></div>`;
+    <div class="warn" id="edErr"></div><div class="row"><button class="btn" data-a="save">Uložit sestavu</button><button class="btn g" data-a="cancel">Zrušit</button></div>
+    ${Date.now()<start(m)?`<details class="sec" data-k="ed${m.id}"${openD.has('ed'+m.id)?' open':''}><summary>Doplnit odpověď za hráče</summary>${el.map(p=>{const v=ans(m.id,p.id);return `<div class="al"><span>${esc(nick(p))} <span class="mut">${p.str}</span></span><span class="sm"><button class="yn" data-a="ans" data-pid="${p.id}" data-mid="${m.id}" data-v="y" aria-pressed="${v==='y'}">Může</button> <button class="yn" data-a="ans" data-pid="${p.id}" data-mid="${m.id}" data-v="n" aria-pressed="${v==='n'}">Nemůže</button></span></div>`}).join('')}</details>`:''}</div>`;
 }
+const EDV={};
+document.addEventListener('change',e=>{const s=e.target;if(s.matches&&s.matches('select[data-i]')){const ed=s.closest('.ed');EDV[ed.dataset.mid]=[...ed.querySelectorAll('select[data-i]')].map(x=>x.value)}});
 function carForm(m,drv){
   const ok=S.players.filter(p=>p.active&&p.drive).sort((a,b)=>(inLine(m,b.id)-inLine(m,a.id))||(b.str-a.str));
   const sel=i=>`<select data-c="${i}"><option value="">–</option>${ok.map(p=>`<option value="${p.id}"${drv[i]===p.id?' selected':''}>${esc(nick(p))}${inLine(m,p.id)?' · hraje':''}</option>`).join('')}</select>`;
@@ -444,7 +444,7 @@ document.addEventListener('click',e=>{
   }
   if(a==='edit'){editing=mid;render();return}
   if(a==='car'){editing='car:'+mid;render();return}
-  if(a==='cancel'){editing=null;render();return}
+  if(a==='cancel'){if(editing)delete EDV[editing];editing=null;render();return}
   if(a==='clear'){if(delArm!==mid){delArm=mid;render();return}delArm='';act({op:'lineup',mid,clear:true},()=>{delete S.lineups[mid]})}
   if(a==='save'){
     const ed=b.closest('.ed'),v=[...ed.querySelectorAll('select')].map(s=>s.value);
@@ -453,7 +453,7 @@ document.addEventListener('click',e=>{
     if(!all.length){$('edErr').textContent='Vyber aspoň jednoho hráče.';return}
     const cl=all.filter(id=>clash(m,id).length);
     if(cl.length&&!ed.dataset.ok){ed.dataset.ok=1;$('edErr').textContent=`Pozor: ${cl.map(nk).join(', ')} ${cl.length>1?'hrají':'hraje'} ten den jiný zápas s rozestupem pod 3 hodiny. Ťukni na Uložit znovu, pokud to tak chceš.`;return}
-    editing=null;const fr=Date.now()>=dl(m);
+    delete EDV[mid];editing=null;const fr=Date.now()>=dl(m);
     act({op:'lineup',mid,main,subs},()=>{const lu=S.lineups[mid]=S.lineups[mid]||{},r={main,subs,by:S.me.id,at:Date.now()};if(fr){lu.final=r;lu.frozen=true;lu.prop=lu.prop||r}else lu.prop=r},'Sestava uložena');
   }
   if(a==='carsave'){const ed=b.closest('.ed'),drivers=[...new Set([...ed.querySelectorAll('select')].map(s=>s.value).filter(Boolean))];editing=null;act({op:'car',mid,drivers},()=>{S.cars[mid]=drivers})}
