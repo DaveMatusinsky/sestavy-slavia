@@ -171,7 +171,8 @@ function lineup(m){
 function role(m,pid){
   const L=lineup(m);if(!L)return'';
   const i=L.slots.findIndex(s=>s.p===pid);
-  if(i>=0)return L.slots[i].for?`nastupuješ za ${nk(L.slots[i].for)}`:'jsi v základu';
+  const fromSub=p=>!L.frozen&&!(L.lu.prop.main||[]).includes(p)?(L.lu.prop.subs||[]).indexOf(p)+1:0;
+  if(i>=0)return L.slots[i].for?`nastupuješ za ${nk(L.slots[i].for)}`:fromSub(pid)?`nastupuješ z N${fromSub(pid)} na volné místo`:'jsi v základu';
   const j=(L.frozen?L.bench:(L.lu.prop.subs||[])).indexOf(pid);
   if(j>=0)return `jsi náhradník N${j+1}`;
   if(L.slots.some(s=>s.for===pid))return 'za tebe nastupuje náhradník';
@@ -318,10 +319,10 @@ function card(m,small){
   if(!L)h+=`<p class="mut" style="margin:10px 0 4px">Vedoucí zatím sestavu nenavrhl.</p>`;
   else{
     const tagA=pid=>{const v=ans(m.id,pid);return v==='y'?'<span class="tag ok">může</span>':v==='n'?'<span class="tag x">nemůže</span>':'<span class="tag x">nepotvrzený</span>'};
-    h+=`<ol class="ln">${L.slots.map(s=>s.p?`<li>${esc(nk(s.p))} ${s.for?`<span class="tag sub">za ${esc(nk(s.for))}</span>`:''}${tagA(s.p)}${clash(m,s.p).length?' <span class="tag x">jiný zápas do 3 h</span>':''}<span class="s">${P(s.p)?.str||''}</span></li>`:`<li class="gap">prázdné místo${s.for?` (za ${esc(nk(s.for))})`:''}</li>`).join('')}</ol>`;
+    h+=`<ol class="ln">${L.slots.map(s=>s.p?`<li>${esc(nk(s.p))} ${s.for?`<span class="tag sub">za ${esc(nk(s.for))}</span>`:!L.frozen&&!(L.lu.prop.main||[]).includes(s.p)?'<span class="tag sub">na volné místo</span>':''}${tagA(s.p)}${clash(m,s.p).length?' <span class="tag x">jiný zápas do 3 h</span>':''}<span class="s">${P(s.p)?.str||''}</span></li>`:`<li class="gap">prázdné místo${s.for?` (za ${esc(nk(s.for))})`:''}</li>`).join('')}</ol>`;
     const bench=L.frozen?L.bench:(L.lu.prop.subs||[]).map((p,i)=>p&&!L.slots.some(s=>s.p===p)?p:'').filter(Boolean);
     const subsAll=(L.frozen?L.bench:(L.lu.prop.subs||[]).map(p=>(L.lu.prop.main||[]).includes(p)?'':p));
-    h+=`<div class="subs">Náhradníci: ${subsAll.filter(Boolean).length?subsAll.map((p,i)=>p?`N${i+1} <b>${esc(nk(p))}</b> ${L.slots.some(s=>s.p===p)?'<span class="tag sub">nastoupil</span>':tagA(p)}`:'').filter(Boolean).join(' · '):'–'}</div>`;
+    h+=`<div class="subs">Náhradníci: ${subsAll.filter(Boolean).length?subsAll.map((p,i)=>p?`N${i+1} <b>${esc(nk(p))}</b> ${L.slots.some(s=>s.p===p)?`<span class="tag sub">hraje na místě ${L.slots.findIndex(s=>s.p===p)+1}</span>`:tagA(p)}`:'').filter(Boolean).join(' · '):'–'}</div>`;
     if(L.frozen)h+=`<p class="mut" style="margin:6px 0 0">Po uzávěrce, sestavu mění jen vedoucí.</p>`;
     const subsLog=S.history.filter(x=>x.mid===m.id&&x.typ==='stridani'&&x.na.includes('>'));
     if(subsLog.length)h+=`<ul class="log">${subsLog.slice(-4).map(x=>{const[a,b]=x.na.split('>');return `<li>${ft(new Date(x.at))} · ${a?`${esc(nk(a))} nahradil ${esc(nk(b))}`:`za ${esc(nk(b))} není volný náhradník`}</li>`}).join('')}</ul>`;
