@@ -50,6 +50,7 @@ h3.wk:first-of-type{margin-top:6px}
 .t{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;background:var(--soft);color:var(--blue);font-weight:700;font-size:15px}
 .hd h3{font-size:17px}
 .vs{font-size:14px;color:var(--mut)}
+.comp{font-size:13px;font-weight:600;color:var(--blue);background:var(--soft);border-radius:6px;padding:1px 7px;margin-left:4px;white-space:nowrap;vertical-align:2px}
 .badge{display:inline-block;font-size:12px;font-weight:600;border-radius:6px;padding:0 6px;background:var(--redbg);color:var(--red);white-space:nowrap}
 .badge.g{background:var(--soft);color:var(--blue)}
 .me{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center;margin:12px 0 4px;padding:10px 12px;border-radius:12px;background:var(--bg)}
@@ -311,7 +312,7 @@ function compact(m){
   const dis=now>=start(m)||(now>=dl(m)&&!canTeam(m.team));
   const filled=L?L.slots.filter(s=>s.p).length:0,empty=L&&L.slots.some(s=>!s.p);
   const rl=el?role(m,me):'';
-  return `<div class="card cmp${m.gone?' gone':''}"><div class="hd" data-a="open" data-mid="${m.id}" role="button" tabindex="0" style="cursor:pointer"><span class="t">${m.team}</span><div style="flex:1"><h3>${dn(m.date).slice(0,2)} ${fd(m.date)} · ${esc(m.time)}</h3><div class="vs">${COMP[m.team]} · ${m.home?'Doma':'Venku'} · ${esc(m.opp)}${m.gone?' <span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div>
+  return `<div class="card cmp${m.gone?' gone':''}"><div class="hd" data-a="open" data-mid="${m.id}" role="button" tabindex="0" style="cursor:pointer"><span class="t">${m.team}</span><div style="flex:1"><h3>${dn(m.date).slice(0,2)} ${fd(m.date)} · ${esc(m.time)} <span class="comp">${COMP[m.team]}</span></h3><div class="vs">${m.home?'Doma':'Venku'} · ${esc(m.opp)}${m.gone?' <span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div>
     <div class="vs">${m.gone?'':L?`Sestava ${filled}/4${empty?' <span class="tag x">chybí hráč</span>':''}${rl?' · '+esc(rl):''}`:'Sestava zatím není'}${m.played?` · hráli: ${m.played.map(nk).map(esc).join(', ')}`:''}</div></div><span class="mut" aria-hidden="true">›</span></div>
     ${el&&!m.gone?`<div class="row" style="margin-top:8px"><span class="mut" style="flex:1">Ty: ${v==='y'?'můžeš':v==='n'?'nemůžeš':'bez odpovědi'}</span><span class="sm"><button class="yn" data-a="ans" data-mid="${m.id}" data-v="y" aria-pressed="${v==='y'}" ${dis?'disabled':''}>Můžu</button> <button class="yn" data-a="ans" data-mid="${m.id}" data-v="n" aria-pressed="${v==='n'}" ${dis?'disabled':''}>Nemůžu</button></span></div>`:''}</div>`;
 }
@@ -319,7 +320,7 @@ function compact(m){
 function card(m,small){
   if(small&&editing!==m.id&&editing!=='car:'+m.id)return compact(m);
   const now=Date.now(),me=S.me.id,cap=canTeam(m.team),past=now>=start(m),locked=now>=dl(m);
-  const head=`<div class="hd"><span class="t">${m.team}</span><div><h3>${dn(m.date)} ${fd(m.date)} · ${esc(m.time)}</h3><div class="vs">${COMP[m.team]} · ${m.home?'Doma':'Venku'} · ${esc(m.opp)} ${m.gone?'<span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div></div></div>`;
+  const head=`<div class="hd"><span class="t">${m.team}</span><div><h3>${dn(m.date)} ${fd(m.date)} · ${esc(m.time)} <span class="comp">${COMP[m.team]}</span></h3><div class="vs">${m.home?'Doma':'Venku'} · ${esc(m.opp)} ${m.gone?'<span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div></div></div>`;
   if(m.gone)return `<div class="card gone">${head}</div>`;
   if(editing===m.id)return `<div class="card">${head}${editor(m)}</div>`;
   let h=FT.per!=='week'?`<div data-a="open" data-mid="${m.id}" role="button" tabindex="0" style="cursor:pointer">${head}</div>`:head;
