@@ -276,6 +276,7 @@ document.addEventListener('submit',async e=>{
   const pin=$('pinIn').value.trim();if(!pin)return;
   try{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({op:'who',pin})});const j=await r.json();
     if(!j.ok){WHO=null;return login(j.error||'Špatný PIN.',true)}
+    if(j.role==='view'){WHO=null;SES={pin,u:'nahled'};saveSes();$('app').innerHTML='<div class="empty">Načítám…</div>';pull();return}
     if(!j.players.length)return login('Pro tuhle roli zatím nikdo není nastavený.',true);
     WHO={...j,pin};login();
   }catch(err){login('Nepodařilo se ověřit, zkontroluj připojení.',true)}
@@ -290,8 +291,8 @@ document.addEventListener('click',e=>{
 function render(){
   if(!S)return;
   recalc();
-  const me=P(S.me.id);
-  $('who').innerHTML=`<b>${esc(nick(me))}</b> · ${S.me.admin?'správce':S.me.role==='captain'?'vedoucí':'hráč'}<br><button class="lnk" data-a="logout">Odhlásit</button>`;
+  const me=P(S.me.id),VIEW=S.me.role==='view';
+  $('who').innerHTML=`<b>${VIEW?'Náhled':esc(nick(me))}</b> · ${VIEW?'jen čtení':S.me.admin?'správce':S.me.role==='captain'?'vedoucí':'hráč'}<br><button class="lnk" data-a="logout">Odhlásit</button>`;
   const IC={z:'<path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/>',s:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',a:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'};
   const tabs=[['z','Zápasy'],['s','Statistiky']].concat(S.me.admin?[['a','Správa']]:[]);
   $('tabs').innerHTML=tabs.map(([k,l])=>`<button role="tab" data-v="${k}" aria-selected="${view===k}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k]}</svg>${l}</button>`).join('');
@@ -383,7 +384,7 @@ function card(m,small){
   if(!m.home){
     const drv=(S.cars[m.id]||[]);
     if(editing==='car:'+m.id)h+=carForm(m,drv);
-    else h+=`<div class="car"><span>Auto: ${drv.length?`<b>${drv.map(id=>esc(nk(id))).join(', ')}</b>`:'<span class="warn">zatím nikdo</span>'}</span>${past?'':`<button class="mini" data-a="car" data-mid="${m.id}">${drv.length?'Změnit':'Vezmu auto'}</button>`}</div>`;
+    else h+=`<div class="car"><span>Auto: ${drv.length?`<b>${drv.map(id=>esc(nk(id))).join(', ')}</b>`:'<span class="warn">zatím nikdo</span>'}</span>${past||S.me.role==='view'?'':`<button class="mini" data-a="car" data-mid="${m.id}">${drv.length?'Změnit':'Vezmu auto'}</button>`}</div>`;
   }
   const own=!!(S.lineups[m.id]&&S.lineups[m.id].prop);
   if(cap)h+=`<div class="row"><button class="mini" data-a="edit" data-mid="${m.id}">${L?'Upravit sestavu':'Sestavit'}</button>${own&&!locked?`<button class="mini" data-a="clear" data-mid="${m.id}">${delArm===m.id?'Opravdu vrátit?':'Vrátit doporučenou'}</button>`:''}</div>`;
@@ -520,7 +521,7 @@ function csv(rows,name){
 function adminView(){
   const act=S.players.filter(p=>p.active).sort((a,b)=>b.str-a.str);
   const pins=S.pins||{};
-  let h=`<div class="card"><h3 style="font-size:24px;margin-bottom:8px">PINy</h3><p class="mut">Hráčský PIN pošli do skupiny, PIN vedoucího jen vedoucím, PIN správce nikomu dalšímu. Po změně se všichni s tou rolí musí přihlásit znovu.</p><div class="ed" id="pinsF"><label>Hráči<input data-p="player" value="${esc(pins.player||'')}" inputmode="numeric" maxlength="8"></label><label>Vedoucí<input data-p="captain" value="${esc(pins.captain||'')}" inputmode="numeric" maxlength="8"></label><label>Správce<input data-p="admin" value="${esc(pins.admin||'')}" inputmode="numeric" maxlength="8"></label><div class="row"><button class="btn" data-a="pins">Uložit PINy</button><button class="btn g" data-a="invite">Zkopírovat pozvánku do skupiny</button></div></div></div>`;
+  let h=`<div class="card"><h3 style="font-size:24px;margin-bottom:8px">PINy</h3><p class="mut">Hráčský PIN pošli do skupiny, PIN vedoucího jen vedoucím, PIN správce nikomu dalšímu. PIN náhledu je pro toho, kdo se má jen dívat (bez jména, nic nezmění). Po změně se všichni s tou rolí musí přihlásit znovu.</p><div class="ed" id="pinsF"><label>Hráči<input data-p="player" value="${esc(pins.player||'')}" inputmode="numeric" maxlength="8"></label><label>Vedoucí<input data-p="captain" value="${esc(pins.captain||'')}" inputmode="numeric" maxlength="8"></label><label>Správce<input data-p="admin" value="${esc(pins.admin||'')}" inputmode="numeric" maxlength="8"></label><label>Náhled (jen čtení, nepovinný)<input data-p="view" value="${esc(pins.view||'')}" inputmode="numeric" maxlength="8"></label><div class="row"><button class="btn" data-a="pins">Uložit PINy</button><button class="btn g" data-a="invite">Zkopírovat pozvánku do skupiny</button></div></div></div>`;
   h+=`<div class="card"><h3 style="font-size:24px;margin-bottom:8px">Vedoucí družstev</h3><div class="ed" id="capF">${['A','B','C'].map(t=>`<label>Družstvo ${t}<select data-t="${t}"><option value="">–</option>${act.map(p=>`<option value="${p.id}"${S.captains[t]===p.id?' selected':''}>${esc(nick(p))}</option>`).join('')}</select></label>`).join('')}<div class="row"><button class="btn" data-a="caps">Uložit vedoucí</button></div></div></div>`;
   h+=`<div class="card"><h3 style="font-size:24px">Hráči</h3><p class="mut">Přezdívka se ukazuje v sestavách a ve zprávě. E-mail slouží k upozorněním pro vedoucí a správce.</p>`
    +S.players.slice().sort((a,b)=>(b.active-a.active)||(b.str-a.str)).map(p=>`<div class="pr" data-id="${p.id}"><div class="l1"><b>${esc(p.name)}</b><span class="mut">${p.str}${p.drive?' · řídí':''}</span>${p.active?'':'<span class="badge">odebrán</span>'}</div>

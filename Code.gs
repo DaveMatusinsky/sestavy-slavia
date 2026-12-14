@@ -1,7 +1,8 @@
 /**
  * Sestavy TJ Slavia Kroměříž – backend v Google Apps Scriptu nad Google tabulkou.
  *
- * Přihlášení: společný odkaz a tři PINy (hráč, vedoucí, správce) ve vlastnosti skriptu pins.
+ * Přihlášení: společný odkaz a čtyři PINy (hráč, vedoucí, správce, náhled) ve vlastnosti skriptu pins.
+ * PIN náhledu jen zobrazí zápasy, sestavy a statistiky bez výběru jména a nic nezmění.
  * Hráč zadá PIN a vybere své jméno; PIN vedoucího platí jen pro vedoucí družstev,
  * PIN správce jen pro správce. Bez platného PINu skript nevrací žádná data.
  * Role: hráč (odpovídá za sebe), vedoucí družstva (sestavy svého družstva, odpovědi za hráče),
@@ -261,7 +262,7 @@ function state_(ctx, me, sync, role) {
   const caps = ctx.cfg.captains;
   return {
     ok: true,
-    me: me ? { id: String(me.id), role: role, admin: !!admin, cap: role === 'player' ? [] : TEAMS.filter(t => caps[t] === String(me.id)) } : { id: '', admin: true, cap: [] },
+    me: me ? { id: String(me.id), role: role, admin: !!admin, cap: role === 'player' ? [] : TEAMS.filter(t => caps[t] === String(me.id)) } : { id: '', role: sync ? 'sync' : role, admin: !!admin, cap: [] },
     pins: admin && !sync ? J(P.getProperty('pins'), {}) : undefined,
     players: players, answers: answers, lineups: lineups, cars: cars, history: hist,
     matches: ctx.matches.map(m => ({ id: m.id, team: m.team, date: m.date, time: m.time, opp: m.opp, home: m.home, moved: m.moved, gone: m.gone, played: m.played })),
@@ -293,6 +294,7 @@ function doPost(e) {
     const a = auth_(ctx, b);
     if (a.error) return json_({ ok: false, login: true, error: a.error });
     if (b.op === 'who') return json_({ ok: true, role: a.role, players: a.who });
+    if (write && a.role === 'view') throw new Error('Náhled nemůže nic měnit');
     if (write) { freezeAll_(ctx); userOp_(ctx, a.me, b, a.role); }
     flushLog_(ctx.H);
     return json_(state_(ctx, a.me, false, a.role));
@@ -313,11 +315,12 @@ function auth_(ctx, b) {
   if (fails >= 15) return { error: 'Příliš mnoho špatných pokusů, zkus to za 15 minut.' };
   const pins = J(props_().getProperty('pins'), {});
   const pin = String(b.pin || '');
-  const role = !pin ? '' : pin === String(pins.admin || '') ? 'admin' : pin === String(pins.captain || '') ? 'captain' : pin === String(pins.player || '') ? 'player' : '';
+  const role = !pin ? '' : pin === String(pins.admin || '') ? 'admin' : pin === String(pins.captain || '') ? 'captain' : pin === String(pins.player || '') ? 'player' : pin && pin === String(pins.view || '') ? 'view' : '';
   if (!role) {
     cache.put('pinfail', String(fails + 1), 900); Utilities.sleep(1500);
     return { error: pin ? 'Špatný PIN.' : 'Zadej PIN.' };
   }
+  if (role === 'view') return b.op === 'who' ? { role: role, who: [] } : { me: null, role: role };
   const caps = ctx.cfg.captains, admins = ctx.cfg.admins;
   const allowed = p => String(p.active) !== 'ne' && (role === 'player' || (role === 'admin' ? admins.indexOf(String(p.id)) >= 0 : TEAMS.some(t => caps[t] === String(p.id))));
   if (b.op === 'who') {
@@ -429,9 +432,11 @@ function userOp_(ctx, me, b, role) {
     }
     case 'pins': {
       needAdmin();
-      const n = { player: String(b.player || ''), captain: String(b.captain || ''), admin: String(b.admin || '') };
+      const n = { player: String(b.player || ''), captain: String(b.captain || ''), admin: String(b.admin || ''), view: String(b.view || '') };
       if (!/^\d{4,8}$/.test(n.player) || !/^\d{6,8}$/.test(n.captain) || !/^\d{6,8}$/.test(n.admin)) throw new Error('PIN hráče má 4–8 číslic, PIN vedoucího a správce 6–8 číslic');
-      if (n.player === n.captain || n.player === n.admin || n.captain === n.admin) throw new Error('Každá role musí mít jiný PIN');
+      if (n.view && !/^\d{4,8}$/.test(n.view)) throw new Error('PIN náhledu má 4–8 číslic');
+      const all = [n.player, n.captain, n.admin, n.view].filter(Boolean);
+      if (new Set(all).size !== all.length) throw new Error('Každá role musí mít jiný PIN');
       props_().setProperty('pins', JSON.stringify(n));
       log_(ctx.H, myId, 'piny', '', '', '', 'změněny');
       return;
