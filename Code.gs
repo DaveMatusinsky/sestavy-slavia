@@ -141,18 +141,90 @@ function saveLineup_(LT, mid, lu) {
   else { LT.add({ mid: mid, data: data, at: new Date() }); }
 }
 
+/**
+ * Sestavy všech zápasů najednou (stejná funkce je v index.html i Code.gs, při změně upravit obě).
+ * Zápasy jdou po dnech a v rámci dne A, B, C; hráč, který už hraje jiný zápas do 3 hodin, se nebere.
+ * Bez sestavy od vedoucího se sestaví doporučená: 4 nejlepší podle STR, kdo nedal Nemůžu, a další 2 jako N1, N2.
+ * Když hráč v základu dá Nemůžu, nastoupí N1/N2 s odpovědí Můžu, jinak nejlepší volný hráč podle STR
+ * (napřed ti s odpovědí Můžu, pak ti, kdo ještě neodpověděli).
+ * Po uzávěrce platí zmrazená sestava (final) a automatika ji už nemění.
+ */
+function plan_(matches, players, ansOf, lus, autoFrom, startOf) {
+  const PRI = { A: 0, B: 1, C: 2 };
+  const mins = t => Number(String(t).slice(0, 2)) * 60 + Number(String(t).slice(3, 5));
+  const ms = matches.filter(m => !m.gone).slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (PRI[a.team] - PRI[b.team]) || (mins(a.time) - mins(b.time)));
+  const used = [], out = {};
+  ms.forEach(m => {
+    const a = ansOf(m.id) || {}, lu = lus[m.id] || {};
+    const busy = pid => used.some(u => u.p === pid && u.d === m.date && Math.abs(u.t - mins(m.time)) < 180);
+    const el = players.filter(p => p.active && p.el.indexOf(m.team) >= 0).sort((x, y) => y.str - x.str);
+    let res = null;
+    if (lu.frozen && lu.final) {
+      const f = lu.final;
+      res = { src: 'final', frozen: true, slots: [0, 1, 2, 3].map(i => ({ p: (f.main || [])[i] || '', for: (f.for || [])[i] || '' })), bench: (f.subs || []).filter(Boolean), subs: (f.subs || []).filter(Boolean) };
+    } else if (lu.prop || startOf(m) >= autoFrom) {
+      const pad = (x, n) => { const r = (x || []).slice(0, n).map(v => v || ''); while (r.length < n) r.push(''); return r; };
+      let main, subs, src;
+      if (lu.prop) { main = pad(lu.prop.main, 4); subs = pad(lu.prop.subs, 2).map(x => main.indexOf(x) >= 0 ? '' : x); src = 'captain'; }
+      else {
+        const av = el.filter(p => a[p.id] !== 'n' && !busy(p.id)).map(p => p.id);
+        main = pad(av.slice(0, 4), 4); subs = pad(av.slice(4, 6), 2); src = 'auto';
+      }
+      const taken = {};
+      main.forEach(x => { if (x) taken[x] = 1; });
+      const usedSub = {};
+      const slots = main.map(p => {
+        if (p && a[p] !== 'n') return { p: p, for: '' };
+        let s = subs.find(x => x && !usedSub[x] && a[x] === 'y' && !busy(x)), pool = false;
+        if (!s) {
+          const free = el.filter(q => !taken[q.id] && !usedSub[q.id] && a[q.id] !== 'n' && !busy(q.id));
+          const c = free.find(q => a[q.id] === 'y') || free[0];
+          if (c) { s = c.id; pool = true; }
+        }
+        if (s) { usedSub[s] = 1; return { p: s, for: p, fill: !p, pool: pool }; }
+        return { p: '', for: p };
+      });
+      res = { src: src, frozen: false, slots: slots, bench: subs.filter(x => x && !usedSub[x]), subs: subs };
+    }
+    if (res) { res.slots.forEach(s => { if (s.p) used.push({ p: s.p, d: m.date, t: mins(m.time) }); }); out[m.id] = res; }
+  });
+  return out;
+}
+
+/** Plán sestav pro aktuální data v tabulce. */
+function planCtx_(ctx) {
+  const players = ctx.PT.rows.map(p => ({ id: String(p.id), str: Number(p.str) || 0, el: el_(p), active: String(p.active) !== 'ne' }));
+  const ans = {};
+  ctx.PT.rows.forEach(p => { const o = J(p.odp, {}); Object.keys(o).forEach(mid => { if (o[mid] && o[mid].v) (ans[mid] = ans[mid] || {})[String(p.id)] = o[mid].v; }); });
+  const lus = {};
+  ctx.LT.rows.forEach(r => { lus[String(r.mid)] = J(r.data, {}); });
+  return plan_(ctx.matches, players, mid => ans[mid] || {}, lus, autoFrom_(), start_);
+}
+/** Od kdy se počítají doporučené sestavy (starší zápasy bez sestavy zůstanou bez ní). */
+function autoFrom_() {
+  const P = props_();
+  let v = Number(P.getProperty('autoFrom'));
+  if (!v) { v = Date.now(); P.setProperty('autoFrom', String(v)); }
+  return v;
+}
+
 /** Po uzávěrce zmrazí sestavy (automatika se zastaví). */
 function freezeAll_(ctx) {
   const now = Date.now();
-  ctx.matches.forEach(m => {
-    if (m.gone || now < deadline_(m)) return;
+  const todo = ctx.matches.filter(m => {
+    if (m.gone || now < deadline_(m)) return false;
     const row = ctx.LT.rows.find(r => String(r.mid) === m.id);
-    if (!row) return;
-    const lu = J(row.data, {});
-    if (lu.frozen || !lu.prop) return;
-    const e = eff_(lu.prop, answersFor_(ctx.PT, m.id));
+    return !(row && J(row.data, {}).frozen);
+  });
+  if (!todo.length) return;
+  const pl = planCtx_(ctx);
+  todo.forEach(m => {
+    const e = pl[m.id]; if (!e) return;
+    const row = ctx.LT.rows.find(r => String(r.mid) === m.id);
+    const lu = row ? J(row.data, {}) : {};
     lu.final = { main: e.slots.map(s => s.p), for: e.slots.map(s => s.for), subs: e.bench, by: 'uzaverka', at: now };
     lu.frozen = true;
+    if (!lu.prop) lu.auto = true;
     saveLineup_(ctx.LT, m.id, lu);
     log_(ctx.H, 'auto', 'uzaverka', m.id, '', '', lu.final.main.join(','));
   });
@@ -195,7 +267,7 @@ function state_(ctx, me, sync, role) {
     matches: ctx.matches.map(m => ({ id: m.id, team: m.team, date: m.date, time: m.time, opp: m.opp, home: m.home, moved: m.moved, gone: m.gone, played: m.played })),
     captains: caps, admins: ctx.cfg.admins, season: season_(), deadlineH: DEADLINE_H,
     syncAt: P.getProperty('syncAt') || '', syncReq: P.getProperty('syncReq') || '',
-    syncErr: admin ? (P.getProperty('syncErr') || '') : '', strHist: strHist_(), now: Date.now()
+    syncErr: admin ? (P.getProperty('syncErr') || '') : '', strHist: strHist_(), autoFrom: autoFrom_(), now: Date.now()
   };
 }
 
@@ -277,13 +349,19 @@ function userOp_(ctx, me, b, role) {
       if (pid !== myId && !canTeam(m.team)) throw new Error('Za ostatní odpovídá jen vedoucí družstva');
       if (now >= start_(m)) throw new Error('Zápas už začal');
       if (now >= deadline_(m) && !canTeam(m.team)) throw new Error('Po uzávěrce mění odpověď jen vedoucí družstva');
+      const before = (planCtx_(ctx)[m.id] || { slots: [] }).slots;
       const odp = J(p.odp, {});
       const old = odp[m.id] ? odp[m.id].v : '';
       if (v) odp[m.id] = { v: v, t: now, by: myId }; else delete odp[m.id];
       ctx.PT.set(p, 'odp', JSON.stringify(odp));
       log_(ctx.H, myId, 'odpoved', m.id, pid, old, v);
-      const lu = lineupOf(m.id);
-      if (lu.prop && !lu.frozen) { refreshEff_(lu, answersFor_(ctx.PT, m.id), m.id, ctx.H); saveLineup_(ctx.LT, m.id, lu); }
+      // zapíše do historie, koho automatika posadila místo koho
+      const after = (planCtx_(ctx)[m.id] || { slots: [] }).slots;
+      after.forEach((x, i) => {
+        const o = before[i] || {};
+        if (o.p === x.p && o.for === x.for) return;
+        if (x.for || o.for) log_(ctx.H, 'auto', 'stridani', m.id, x.p, o.p || '', x.for ? x.p + '>' + x.for : x.p);
+      });
       return;
     }
     case 'lineup': {
@@ -307,7 +385,7 @@ function userOp_(ctx, me, b, role) {
       const rec = { main: main, subs: subs, by: myId, at: now };
       const before = JSON.stringify(lu.frozen ? lu.final : lu.prop || null);
       if (now >= deadline_(m)) { lu.final = rec; lu.frozen = true; if (!lu.prop) lu.prop = rec; }
-      else { lu.prop = rec; refreshEff_(lu, answersFor_(ctx.PT, m.id), m.id, ctx.H, true); }
+      else { lu.prop = rec; }
       saveLineup_(ctx.LT, m.id, lu);
       log_(ctx.H, myId, lu.frozen ? 'sestava-po-uzaverce' : 'sestava', m.id, '', before, main.join(',') + '|' + subs.join(','));
       return;
@@ -501,11 +579,11 @@ function hourly() {
     const ctx = ctx_();
     freezeAll_(ctx);
     const P = props_(), sent = J(P.getProperty('notified'), {}), now = Date.now();
+    const pl = planCtx_(ctx);
     ctx.matches.forEach(m => {
       if (m.gone || now >= start_(m) || start_(m) - now > 8 * 86400000) return;
-      const row = ctx.LT.rows.find(r => String(r.mid) === m.id); if (!row) return;
-      const lu = J(row.data, {});
-      const slots = lu.frozen ? (lu.final.main || []).map(p => ({ p: p })) : eff_(lu.prop || {}, answersFor_(ctx.PT, m.id)).slots;
+      if (!pl[m.id]) return;
+      const slots = pl[m.id].slots;
       const empty = slots.filter(s => !s.p).length;
       const k = m.id + '|' + empty;
       if (!empty || sent[k]) return;
@@ -515,7 +593,7 @@ function hourly() {
         try {
           MailApp.sendEmail(String(cap.email), 'Sestava ' + m.team + ' ' + m.date + ': chybí ' + empty + ' hráč' + (empty > 1 ? 'i' : ''),
             'Zápas ' + m.team + ' ' + m.date + ' ' + m.time + ' (' + (m.home ? 'doma' : 'venku') + ', ' + m.opp + '):\n' +
-            'v sestavě je prázdné místo a žádný náhradník nemůže. Doplň hráče v aplikaci:\nhttps://davematusinsky.github.io/sestavy-slavia/');
+            'v sestavě je prázdné místo a nikdo volný nemůže. Doplň hráče v aplikaci:\nhttps://davematusinsky.github.io/sestavy-slavia/');
         } catch (e) { console.log(e); }
       }
     });

@@ -167,30 +167,63 @@ const rec=(mid,pid)=>(S.answers[mid]||{})[pid]||null;
 const ans=(mid,pid)=>(rec(mid,pid)||{}).v||'';
 const ansMap=mid=>{const o={};for(const[k,v]of Object.entries(S.answers[mid]||{}))if(v&&v.v)o[k]=v.v;return o};
 
-// Stejná pravidla jako eff_() v Code.gs
-function eff(lu,a){
-  const main=[0,1,2,3].map(i=>(lu.main||[])[i]||''),subs=[0,1].map(i=>(lu.subs||[])[i]||''),used={};
-  const slots=main.map(p=>{
-    if(p&&a[p]!=='n')return{p,for:''};
-    const s=subs.find(x=>x&&!used[x]&&a[x]==='y'&&!main.includes(x));
-    if(s){used[s]=1;return{p:s,for:p}}
-    return{p:'',for:p};
+/**
+ * Sestavy všech zápasů najednou (stejná funkce je v index.html i Code.gs, při změně upravit obě).
+ * Zápasy jdou po dnech a v rámci dne A, B, C; hráč, který už hraje jiný zápas do 3 hodin, se nebere.
+ * Bez sestavy od vedoucího se sestaví doporučená: 4 nejlepší podle STR, kdo nedal Nemůžu, a další 2 jako N1, N2.
+ * Když hráč v základu dá Nemůžu, nastoupí N1/N2 s odpovědí Můžu, jinak nejlepší volný hráč podle STR
+ * (napřed ti s odpovědí Můžu, pak ti, kdo ještě neodpověděli).
+ * Po uzávěrce platí zmrazená sestava (final) a automatika ji už nemění.
+ */
+function plan_(matches, players, ansOf, lus, autoFrom, startOf) {
+  const PRI = { A: 0, B: 1, C: 2 };
+  const mins = t => Number(String(t).slice(0, 2)) * 60 + Number(String(t).slice(3, 5));
+  const ms = matches.filter(m => !m.gone).slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (PRI[a.team] - PRI[b.team]) || (mins(a.time) - mins(b.time)));
+  const used = [], out = {};
+  ms.forEach(m => {
+    const a = ansOf(m.id) || {}, lu = lus[m.id] || {};
+    const busy = pid => used.some(u => u.p === pid && u.d === m.date && Math.abs(u.t - mins(m.time)) < 180);
+    const el = players.filter(p => p.active && p.el.indexOf(m.team) >= 0).sort((x, y) => y.str - x.str);
+    let res = null;
+    if (lu.frozen && lu.final) {
+      const f = lu.final;
+      res = { src: 'final', frozen: true, slots: [0, 1, 2, 3].map(i => ({ p: (f.main || [])[i] || '', for: (f.for || [])[i] || '' })), bench: (f.subs || []).filter(Boolean), subs: (f.subs || []).filter(Boolean) };
+    } else if (lu.prop || startOf(m) >= autoFrom) {
+      const pad = (x, n) => { const r = (x || []).slice(0, n).map(v => v || ''); while (r.length < n) r.push(''); return r; };
+      let main, subs, src;
+      if (lu.prop) { main = pad(lu.prop.main, 4); subs = pad(lu.prop.subs, 2).map(x => main.indexOf(x) >= 0 ? '' : x); src = 'captain'; }
+      else {
+        const av = el.filter(p => a[p.id] !== 'n' && !busy(p.id)).map(p => p.id);
+        main = pad(av.slice(0, 4), 4); subs = pad(av.slice(4, 6), 2); src = 'auto';
+      }
+      const taken = {};
+      main.forEach(x => { if (x) taken[x] = 1; });
+      const usedSub = {};
+      const slots = main.map(p => {
+        if (p && a[p] !== 'n') return { p: p, for: '' };
+        let s = subs.find(x => x && !usedSub[x] && a[x] === 'y' && !busy(x)), pool = false;
+        if (!s) {
+          const free = el.filter(q => !taken[q.id] && !usedSub[q.id] && a[q.id] !== 'n' && !busy(q.id));
+          const c = free.find(q => a[q.id] === 'y') || free[0];
+          if (c) { s = c.id; pool = true; }
+        }
+        if (s) { usedSub[s] = 1; return { p: s, for: p, fill: !p, pool: pool }; }
+        return { p: '', for: p };
+      });
+      res = { src: src, frozen: false, slots: slots, bench: subs.filter(x => x && !usedSub[x]), subs: subs };
+    }
+    if (res) { res.slots.forEach(s => { if (s.p) used.push({ p: s.p, d: m.date, t: mins(m.time) }); }); out[m.id] = res; }
   });
-  return{slots,bench:subs.filter(x=>x&&!used[x]&&!main.includes(x))};
+  return out;
 }
-function lineup(m){
-  const lu=S.lineups[m.id];if(!lu||!lu.prop)return null;
-  if(lu.frozen){const f=lu.final||{};return{frozen:true,lu,slots:[0,1,2,3].map(i=>({p:(f.main||[])[i]||'',for:(f.for||[])[i]||'',at:0})),bench:(f.subs||[]).filter(Boolean)}}
-  const e=eff(lu.prop,ansMap(m.id)),old=lu.eff||[];
-  e.slots.forEach((s,i)=>{const o=old[i];s.at=o&&o.p===s.p&&o.for===s.for?o.at:Date.now()});
-  return{frozen:false,lu,...e};
-}
+let PLAN={};
+const recalc=()=>{PLAN=S?plan_(S.matches,S.players,ansMap,S.lineups,S.autoFrom||0,start):{}};
+const lineup=m=>PLAN[m.id]||null;
 function role(m,pid){
   const L=lineup(m);if(!L)return'';
   const i=L.slots.findIndex(s=>s.p===pid);
-  const fromSub=p=>!L.frozen&&!(L.lu.prop.main||[]).includes(p)?(L.lu.prop.subs||[]).indexOf(p)+1:0;
-  if(i>=0)return L.slots[i].for?`nastupuješ za ${nk(L.slots[i].for)}`:fromSub(pid)?`nastupuješ z N${fromSub(pid)} na volné místo`:'jsi v základu';
-  const j=(L.frozen?L.bench:(L.lu.prop.subs||[])).indexOf(pid);
+  if(i>=0){const sl=L.slots[i];return sl.fill?'nastupuješ na volné místo':sl.for?`nastupuješ za ${nk(sl.for)}`:'jsi v základu'}
+  const j=L.subs.indexOf(pid);
   if(j>=0)return `jsi náhradník N${j+1}`;
   if(L.slots.some(s=>s.for===pid))return 'za tebe nastupuje náhradník';
   return '';
@@ -256,6 +289,7 @@ document.addEventListener('click',e=>{
 /* ---------- vykreslení ---------- */
 function render(){
   if(!S)return;
+  recalc();
   const me=P(S.me.id);
   $('who').innerHTML=`<b>${esc(nick(me))}</b> · ${S.me.admin?'správce':S.me.role==='captain'?'vedoucí':'hráč'}<br><button class="lnk" data-a="logout">Odhlásit</button>`;
   const IC={z:'<path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/>',s:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',a:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'};
@@ -273,7 +307,7 @@ function banners(){
   const moved=fut.filter(m=>{const r=rec(m.id,me);return r&&m.moved&&m.moved>r.t});
   if(moved.length)out.push(`<div class="bn w"><b>Přeložené zápasy:</b> ${moved.map(m=>`${m.team} ${dn(m.date)} ${fd(m.date)} ${m.time}`).join(', ')}. Potvrď prosím, jestli můžeš.</div>`);
   for(const m of fut){if(!canTeam(m.team))continue;const L=lineup(m);
-    if(L&&L.slots.some(s=>!s.p))out.push(`<div class="bn w"><b>${m.team} ${dn(m.date)} ${fd(m.date)}:</b> v sestavě je prázdné místo a žádný náhradník nemůže.</div>`)}
+    if(L&&L.slots.some(s=>!s.p))out.push(`<div class="bn w"><b>${m.team} ${dn(m.date)} ${fd(m.date)}:</b> v sestavě je prázdné místo a nikdo volný nemůže.</div>`)}
   const open=fut.filter(m=>P(me)?.el.includes(m.team)&&!ans(m.id,me)&&now<dl(m)&&start(m)-now<14*864e5);
   if(open.length)out.push(`<div class="bn">Ještě jsi neodpověděl na ${open.length} ${open.length===1?'zápas':open.length<5?'zápasy':'zápasů'} v příštích dvou týdnech.</div>`);
   return out.join('');
@@ -314,7 +348,7 @@ function compact(m){
   const filled=L?L.slots.filter(s=>s.p).length:0,empty=L&&L.slots.some(s=>!s.p);
   const rl=el?role(m,me):'';
   return `<div class="card cmp${m.gone?' gone':''}"><div class="hd" data-a="open" data-mid="${m.id}" role="button" tabindex="0" style="cursor:pointer"><span class="t">${m.team}</span><div style="flex:1"><h3>${COMP[m.team]}</h3><div class="vs"><span class="when">${dn(m.date).slice(0,2)} ${fd(m.date)} · ${esc(m.time)}</span> · ${m.home?'Doma':'Venku'} · ${esc(m.opp)}${m.gone?' <span class="badge">zrušeno</span>':''}${m.moved&&!m.gone?' <span class="badge g">přeloženo</span>':''}</div>
-    <div class="vs">${m.gone?'':L?`Sestava ${filled}/4${empty?' <span class="tag x">chybí hráč</span>':''}${rl?' · '+esc(rl):''}`:'Sestava zatím není'}${m.played?` · hráli: ${m.played.map(nk).map(esc).join(', ')}`:''}</div></div><span class="mut" aria-hidden="true">›</span></div>
+    <div class="vs">${m.gone?'':L?`${L.src==='auto'?'Doporučená':'Sestava'} ${filled}/4${empty?' <span class="tag x">chybí hráč</span>':''}${rl?' · '+esc(rl):''}`:'Sestava není'}${m.played?` · hráli: ${m.played.map(nk).map(esc).join(', ')}`:''}</div></div><span class="mut" aria-hidden="true">›</span></div>
     ${el&&!m.gone?`<div class="row" style="margin-top:8px"><span class="mut" style="flex:1">Ty: ${v==='y'?'můžeš':v==='n'?'nemůžeš':'bez odpovědi'}</span><span class="sm"><button class="yn" data-a="ans" data-mid="${m.id}" data-v="y" aria-pressed="${v==='y'}" ${dis?'disabled':''}>Můžu</button> <button class="yn" data-a="ans" data-mid="${m.id}" data-v="n" aria-pressed="${v==='n'}" ${dis?'disabled':''}>Nemůžu</button></span></div>`:''}</div>`;
 }
 
@@ -334,16 +368,16 @@ function card(m,small){
   }
   // sestava
   const L=lineup(m);
-  if(!L)h+=`<p class="mut" style="margin:10px 0 4px">Vedoucí zatím sestavu nenavrhl.</p>`;
+  if(!L)h+=`<p class="mut" style="margin:10px 0 4px">Sestava k tomuto zápasu není.</p>`;
   else{
-    const tagA=pid=>{const v=ans(m.id,pid);return v==='y'?'<span class="tag ok">může</span>':v==='n'?'<span class="tag x">nemůže</span>':'<span class="tag x">nepotvrzený</span>'};
-    h+=`<ol class="ln">${L.slots.map(s=>s.p?`<li>${esc(nk(s.p))} ${s.for?`<span class="tag sub">za ${esc(nk(s.for))}</span>`:!L.frozen&&!(L.lu.prop.main||[]).includes(s.p)?'<span class="tag sub">na volné místo</span>':''}${tagA(s.p)}${clash(m,s.p).length?' <span class="tag x">jiný zápas do 3 h</span>':''}<span class="s">${P(s.p)?.str||''}</span></li>`:`<li class="gap">prázdné místo${s.for?` (za ${esc(nk(s.for))})`:''}</li>`).join('')}</ol>`;
-    const bench=L.frozen?L.bench:(L.lu.prop.subs||[]).map((p,i)=>p&&!L.slots.some(s=>s.p===p)?p:'').filter(Boolean);
-    const subsAll=(L.frozen?L.bench:(L.lu.prop.subs||[]).map(p=>(L.lu.prop.main||[]).includes(p)?'':p));
+    const tagA=pid=>{const v=ans(m.id,pid);return v==='y'?'<span class="tag ok">může</span>':v==='n'?'<span class="tag x">nemůže</span>':'<span class="tag">bez odpovědi</span>'};
+    if(L.src==='auto')h+=`<p class="mut" style="margin:10px 0 0">Doporučená sestava podle STR${cap?'. Můžeš ji upravit.':', vedoucí ji může upravit.'}</p>`;
+    h+=`<ol class="ln">${L.slots.map(s=>s.p?`<li>${esc(nk(s.p))} ${s.fill?'<span class="tag sub">na volné místo</span>':s.for?`<span class="tag sub">za ${esc(nk(s.for))}</span>`:''}${s.pool?' <span class="tag sub">další podle STR</span>':''}${tagA(s.p)}${clash(m,s.p).length?' <span class="tag x">jiný zápas do 3 h</span>':''}<span class="s">${P(s.p)?.str||''}</span></li>`:`<li class="gap">prázdné místo${s.for?` (za ${esc(nk(s.for))})`:''}</li>`).join('')}</ol>`;
+    const subsAll=L.subs;
     h+=`<div class="subs">Náhradníci: ${subsAll.filter(Boolean).length?subsAll.map((p,i)=>p?`N${i+1} <b>${esc(nk(p))}</b> ${L.slots.some(s=>s.p===p)?`<span class="tag sub">hraje na místě ${L.slots.findIndex(s=>s.p===p)+1}</span>`:tagA(p)}`:'').filter(Boolean).join(' · '):'–'}</div>`;
     if(L.frozen)h+=`<p class="mut" style="margin:6px 0 0">Po uzávěrce, sestavu mění jen vedoucí.</p>`;
     const subsLog=S.history.filter(x=>x.mid===m.id&&x.typ==='stridani'&&x.na.includes('>'));
-    if(subsLog.length)h+=`<ul class="log">${subsLog.slice(-2).map(x=>{const[a,b]=x.na.split('>');return `<li>${ft(new Date(x.at))} · ${a?`${esc(nk(a))} nahradil ${esc(nk(b))}`:`za ${esc(nk(b))} není volný náhradník`}</li>`}).join('')}</ul>`;
+    if(subsLog.length)h+=`<ul class="log">${subsLog.slice(-2).map(x=>{const[a,b]=x.na.split('>');return `<li>${ft(new Date(x.at))} · ${a?`${esc(nk(a))} nahradil ${esc(nk(b))}`:`za ${esc(nk(b))} nikdo volný není`}</li>`}).join('')}</ul>`;
   }
   // auto
   if(!m.home){
@@ -351,22 +385,24 @@ function card(m,small){
     if(editing==='car:'+m.id)h+=carForm(m,drv);
     else h+=`<div class="car"><span>Auto: ${drv.length?`<b>${drv.map(id=>esc(nk(id))).join(', ')}</b>`:'<span class="warn">zatím nikdo</span>'}</span>${past?'':`<button class="mini" data-a="car" data-mid="${m.id}">${drv.length?'Změnit':'Vezmu auto'}</button>`}</div>`;
   }
-  if(cap)h+=`<div class="row"><button class="mini" data-a="edit" data-mid="${m.id}">${L?'Upravit sestavu':'Sestavit'}</button>${L&&!locked?`<button class="mini" data-a="clear" data-mid="${m.id}">${delArm===m.id?'Opravdu smazat?':'Smazat sestavu'}</button>`:''}</div>`;
+  const own=!!(S.lineups[m.id]&&S.lineups[m.id].prop);
+  if(cap)h+=`<div class="row"><button class="mini" data-a="edit" data-mid="${m.id}">${L?'Upravit sestavu':'Sestavit'}</button>${own&&!locked?`<button class="mini" data-a="clear" data-mid="${m.id}">${delArm===m.id?'Opravdu vrátit?':'Vrátit doporučenou'}</button>`:''}</div>`;
   return `<div class="card">${h}</div>`;
 }
 const openD=new Set();
 
 function editor(m){
   const L=lineup(m),el=elig(m.team);
-  const cur=L?[...L.slots.map(s=>s.p),...(L.frozen?L.bench:L.lu.prop.subs||[])]:[];
-  if(L&&!L.frozen)for(let i=0;i<4;i++)cur[i]=(L.lu.prop.main||[])[i]||'';
+  const lu=S.lineups[m.id]||{};
+  const cur=L?[...L.slots.map(s=>s.p),...L.subs]:[];
+  if(L&&!L.frozen&&lu.prop)for(let i=0;i<4;i++)cur[i]=(lu.prop.main||[])[i]||'';
   for(let i=4;i<6;i++)if(cur[i]&&cur.slice(0,4).includes(cur[i]))cur[i]='';
   if(EDV[m.id])EDV[m.id].forEach((v,i)=>cur[i]=v);
   const at=v=>v==='y'?'může':v==='n'?'NEMŮŽE':'bez odpovědi';
   const sel=(i)=>`<select data-i="${i}"><option value="">–</option>${el.map(p=>`<option value="${p.id}"${cur[i]===p.id?' selected':''}>${esc(nick(p))} · ${p.str} · ${at(ans(m.id,p.id))}${clash(m,p.id).length?' · jiný zápas do 3 h':''}</option>`).join('')}</select>`;
   return `<div class="ed" data-mid="${m.id}">${Date.now()>=dl(m)?'<p class="warn" style="margin:0">Po uzávěrce: změny se uloží přímo, automatické střídání už neběží.</p>':''}
     ${[0,1,2,3].map(i=>`<label>Hráč ${i+1}${sel(i)}</label>`).join('')}<div class="sep"></div>${[4,5].map(i=>`<label>N${i-3}${sel(i)}</label>`).join('')}
-    <p class="mut" style="margin:0">Když hráč v základu dá Nemůžu, nastoupí N1, případně N2, pokud dal Můžu.</p>
+    <p class="mut" style="margin:0">Když hráč v základu dá Nemůžu, nastoupí N1, případně N2, pokud dal Můžu. Jinak nastoupí nejlepší volný hráč podle STR.</p>
     <div class="warn" id="edErr"></div><div class="row"><button class="btn" data-a="save">Uložit sestavu</button><button class="btn g" data-a="cancel">Zrušit</button></div>
     ${Date.now()<start(m)?`<details class="sec" data-k="ed${m.id}"${openD.has('ed'+m.id)?' open':''}><summary>Doplnit odpověď za hráče</summary>${el.map(p=>{const v=ans(m.id,p.id);return `<div class="al"><span>${esc(nick(p))} <span class="mut">${p.str}</span></span><span class="sm"><button class="yn" data-a="ans" data-pid="${p.id}" data-mid="${m.id}" data-v="y" aria-pressed="${v==='y'}">Může</button> <button class="yn" data-a="ans" data-pid="${p.id}" data-mid="${m.id}" data-v="n" aria-pressed="${v==='n'}">Nemůže</button></span></div>`}).join('')}</details>`:''}</div>`;
 }
@@ -382,7 +418,7 @@ function message(w){
   w=w||WEEKS[wi];const ms=S.matches.filter(m=>mon(m.date)===w&&!m.gone);
   const lines=ms.map(m=>{const L=lineup(m);
     const ln=L?L.slots.map(s=>s.p?nk(s.p)+(ans(m.id,s.p)==='y'?'':' (?)'):'–').join(', '):'sestava zatím není';
-    const b=L?L.bench.map(nk).join(', '):'';
+    const b=L?L.subs.filter(p=>p&&!L.slots.some(s=>s.p===p)).map(nk).join(', '):'';
     const car=m.home?'':` – auto: ${(S.cars[m.id]||[]).map(nk).join(', ')||'zatím nikdo'}`;
     return `*${m.team} (${COMP[m.team]}) ${dn(m.date)} ${fd(m.date)} ${m.time}* (${m.home?'doma':'venku'}, ${m.opp}): ${ln}${b?` (náhradníci: ${b})`:''}${car}`});
   return `Sestavy na týden ${fd(w)}–${fd(plus(w,6))}\nOdpovídejte Můžu / Nemůžu v aplikaci, (?) = ještě nepotvrdil.\n\n${lines.join('\n')}`;
@@ -393,12 +429,13 @@ function stats(team){
   const now=Date.now(),rows={},det=[];
   for(const m of S.matches){
     if(m.gone||(team&&m.team!==team)||start(m)>now)continue;
-    const lu=S.lineups[m.id]||{},prop=lu.prop||{main:[],subs:[]};
-    const fin=lu.frozen?(lu.final.main||[]):lu.prop?eff(lu.prop,ansMap(m.id)).slots.map(s=>s.p):[];
-    const ids=new Set([...S.players.filter(p=>p.el.includes(m.team)).map(p=>p.id),...Object.keys(S.answers[m.id]||{}),...prop.main,...prop.subs].filter(x=>x&&P(x)));
+    const L=lineup(m);
+    const sl=L?L.slots:[],subs=L?L.subs.filter(Boolean):[];
+    const ids=new Set([...S.players.filter(p=>p.el.includes(m.team)).map(p=>p.id),...Object.keys(S.answers[m.id]||{}),...sl.map(x=>x.p),...subs].filter(x=>x&&P(x)));
     for(const pid of ids){
       const v=ans(m.id,pid),r=rows[pid]=rows[pid]||{pid,z:0,mohl:0,nemohl:0,bez:0,zaklad:0,nahr:0,naskocil:0,hral:0};
-      const d={pid,m,v,zaklad:prop.main.includes(pid),nahr:prop.subs.includes(pid),naskocil:prop.subs.includes(pid)&&fin.includes(pid),hral:m.played?m.played.includes(pid):null};
+      const x=sl.find(q=>q.p===pid);
+      const d={pid,m,v,zaklad:!!x&&!x.for&&!x.fill,naskocil:!!x&&(!!x.for||!!x.fill),nahr:subs.includes(pid)||(!!x&&(!!x.for||!!x.fill)),hral:m.played?m.played.includes(pid):null};
       r.z++;v==='y'?r.mohl++:v==='n'?r.nemohl++:r.bez++;
       if(d.zaklad)r.zaklad++;if(d.nahr)r.nahr++;if(d.naskocil)r.naskocil++;if(d.hral)r.hral++;
       det.push(d);
@@ -460,7 +497,7 @@ function statsAtt(){
   rows.sort((a,b)=>k==='n'?nk(a.pid).localeCompare(nk(b.pid),'cs')*d:(b[k]-a[k])*-d||nk(a.pid).localeCompare(nk(b.pid),'cs'));
   const anyPlayed=det.some(x=>x.hral!==null);
   let h=`<div class="chips">${[['','Celkem'],['A','A'],['B','B'],['C','C']].map(([t,l])=>`<button data-a="st" data-t="${t}" aria-pressed="${statTeam===t}">${l}</button>`).join('')}</div>`;
-  h+=`<p class="mut">Odehrané zápasy sezóny, uzavřené v čase začátku. Základ a náhradník podle návrhu vedoucího, naskočil = posunut z náhradníků do základu.${anyPlayed?'':' Hrál se doplní ze zápisů o utkání ve STISu.'} Ťukni na hráče pro detail.</p>`;
+  h+=`<p class="mut">Odehrané zápasy sezóny, uzavřené v čase začátku. Základ = hrál v základu sestavy, naskočil = nastoupil místo hráče, který nemohl.${anyPlayed?'':' Hrál se doplní ze zápisů o utkání ve STISu.'} Ťukni na hráče pro detail.</p>`;
   h+=`<div class="tw"><table><thead><tr><th><button data-a="sort" data-k="n"${k==='n'?' data-on':''}>Hráč</button></th>${COLS.map(([c,l])=>`<th><button data-a="sort" data-k="${c}"${k===c?' data-on':''}>${l}${k===c?(d<0?' ↓':' ↑'):''}</button></th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr class="click" data-a="sp" data-pid="${r.pid}"><td>${esc(nk(r.pid))}</td>${COLS.map(([c])=>`<td>${c==='hral'&&!anyPlayed?'–':r[c]}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="9">Zatím žádný odehraný zápas.</td></tr>`}</tbody></table></div>`;
   h+=`<div class="row"><button class="btn g" data-a="csv">Export CSV souhrn</button><button class="btn g" data-a="csvd">Export CSV po zápasech</button></div>`;
   if(statPid&&P(statPid)){
