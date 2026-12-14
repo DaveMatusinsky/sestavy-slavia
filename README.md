@@ -12,6 +12,7 @@ Stránka pro sestavy družstev A, B a C: hráči odpovídají Můžu / Nemůžu,
 - Uzávěrka odpovědí je 24 hodin před zápasem, pak se automatické střídání zastaví a sestavu mění jen vedoucí.
 - Každou hodinu běží `hourly()`: zmrazí sestavy po uzávěrce a pošle vedoucímu e-mail, když v sestavě zůstalo prázdné místo.
 - Data ze STISu zapisuje plánovaná úloha přes klíč `syncKey` (operace `setMatches`, `syncPlayers`, `setPlayed`, `syncFail`). Prázdný nebo podezřele krátký rozpis se nikdy nezapíše.
+- Vývoj STR: každá aktualizace hráčů uloží snímek STR do listu `str_historie` (datum, hráč, STR); operace `strHistory` doplní starší hodnoty. Graf je v záložce Statistiky → Vývoj STR. Data obnovuje jednou za 14 dní plánovaná úloha přes `syncKey`.
 
 ## Změny v nasazení
 

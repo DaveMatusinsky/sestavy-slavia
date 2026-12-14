@@ -154,7 +154,7 @@ const saveSes=()=>{try{SES.pin?localStorage.setItem(TK,JSON.stringify(SES)):loca
 try{localStorage.removeItem('slavia-t');localStorage.removeItem('slavia-pin')}catch(e){}
 if(location.hash)history.replaceState(null,'',location.pathname+location.search);
 
-let S=null,view='z',WEEKS=[],wi=-1,editing=null,busy=0,statTeam='',statSort={k:'z',d:-1},statPid='',delArm='';
+let S=null,view='z',WEEKS=[],wi=-1,editing=null,busy=0,statTeam='',statSort={k:'z',d:-1},statPid='',delArm='',statMode='str',strPid='';
 const P=id=>S.players.find(p=>p.id===id);
 const nick=p=>p?(p.nick||String(p.name).split(' ')[0]):'?';
 const nk=id=>nick(P(id));
@@ -407,7 +407,54 @@ function stats(team){
   return{rows:Object.values(rows),det};
 }
 const COLS=[['z','Zápasů'],['mohl','Mohl'],['nemohl','Nemohl'],['bez','Bez odp.'],['zaklad','Základ'],['nahr','Náhr.'],['naskocil','Naskočil'],['hral','Hrál']];
+/* ---------- vývoj STR ---------- */
+function series(p){
+  const h=((S.strHist||{})[p.id]||[]).map(([d,v])=>[d,+v]);
+  const today=key(new Date());
+  if(p.str&&(!h.length||h[h.length-1][1]!==p.str))h.push([today,p.str]);
+  return h;
+}
+function spark(h,w,ht,big){
+  if(h.length<2)return `<svg width="${w}" height="${ht}" aria-hidden="true"></svg>`;
+  const t=x=>new Date(x+'T12:00').getTime(),t0=t(h[0][0]),t1=Math.max(t(h[h.length-1][0]),t0+1);
+  const vs=h.map(x=>x[1]),lo=Math.min(...vs),hi=Math.max(...vs),pad=big?18:3,span=Math.max(hi-lo,10);
+  const X=x=>pad+(t(x)-t0)/(t1-t0)*(w-2*pad),Y=v=>ht-pad-(v-lo)/span*(ht-2*pad);
+  const pts=h.map(([d,v])=>`${X(d).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
+  const up=vs[vs.length-1]>=vs[0];
+  const col=up?'var(--ok)':'var(--red)';
+  let g=`<svg viewBox="0 0 ${w} ${ht}" width="${big?'100%':w}" height="${ht}" role="img" aria-label="Vývoj STR od ${vs[0]} do ${vs[vs.length-1]}">`;
+  if(big)g+=`<text x="${pad}" y="12" font-size="11" fill="var(--mut)">max ${hi}</text><text x="${pad}" y="${ht-3}" font-size="11" fill="var(--mut)">min ${lo}</text><text x="${w-pad}" y="${ht-3}" font-size="11" fill="var(--mut)" text-anchor="end">${fd(h[0][0])} – ${fd(h[h.length-1][0])}</text>`;
+  g+=`<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="${big?2.5:2}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  if(big)g+=h.map(([d,v])=>`<circle cx="${X(d).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="3" fill="${col}"><title>${fd(d)}: ${v}</title></circle>`).join('');
+  return g+'</svg>';
+}
+function delta(h,days){
+  if(h.length<2)return null;
+  const last=h[h.length-1],lim=new Date(last[0]+'T12:00').getTime()-days*864e5;
+  let base=h[0];for(const x of h){if(new Date(x[0]+'T12:00').getTime()<=lim)base=x}
+  return last[1]-base[1];
+}
+const dtx=v=>v==null?'<span class="mut">–</span>':v>0?`<span style="color:var(--ok)">+${v}</span>`:v<0?`<span style="color:var(--red)">${v}</span>`:'<span class="mut">0</span>';
+function strView(){
+  const ps=S.players.filter(p=>p.active&&p.str>0&&(!statTeam||p.el.includes(statTeam))).sort((a,b)=>b.str-a.str);
+  const any=ps.some(p=>series(p).length>1);
+  let h=`<p class="mut">Vývoj STR (ELO) ze STISu. Data se obnovují jednou za 14 dní${S.syncAt?`, naposledy ${ft(new Date(S.syncAt))}`:''}. Ťukni na hráče pro graf.</p>`;
+  if(!any)h+=`<p class="mut">Historie se začne plnit s první aktualizací ze STISu.</p>`;
+  h+=`<div class="tw"><table><thead><tr><th>Hráč</th><th>STR</th><th>14 dní</th><th>Sezóna</th><th style="text-align:left">Vývoj</th></tr></thead><tbody>${ps.map(p=>{const se=series(p);
+    return `<tr class="click" data-a="strp" data-pid="${p.id}"><td>${esc(nick(p))}</td><td><b>${p.str}</b></td><td>${dtx(delta(se,14))}</td><td>${dtx(se.length>1?se[se.length-1][1]-se[0][1]:null)}</td><td style="text-align:left">${spark(se,90,24)}</td></tr>`}).join('')}</tbody></table></div>`;
+  const sp=strPid&&P(strPid);
+  if(sp){const se=series(sp);
+    h+=`<div class="card" style="margin-top:12px"><h3>${esc(sp.name)} <span class="mut" style="font-weight:400">STR ${sp.str}</span></h3>${se.length>1?spark(se,340,150,true):'<p class="mut">Zatím jen jedna hodnota.</p>'}<ul class="log">${se.slice().reverse().slice(0,8).map(([d,v],i,a)=>`<li>${fd(d)} · ${v}${a[i+1]?` (${dtx(v-a[i+1][1])})`:''}</li>`).join('')}</ul></div>`;
+  }
+  return h;
+}
 function statsView(){
+  const mode=`<div class="seg" role="group" aria-label="Statistika">${[['str','Vývoj STR'],['ucast','Účast']].map(([k,l])=>`<button data-a="smode" data-k="${k}" aria-pressed="${statMode===k}">${l}</button>`).join('')}</div>`;
+  const chips=`<div class="chips">${[['','Celkem'],['A','A'],['B','B'],['C','C']].map(([t,l])=>`<button data-a="st" data-t="${t}" aria-pressed="${statTeam===t}">${l}</button>`).join('')}</div>`;
+  if(statMode==='str')return mode+chips+strView();
+  return mode+statsAtt();
+}
+function statsAtt(){
   const {rows,det}=stats(statTeam),k=statSort.k,d=statSort.d;
   rows.sort((a,b)=>k==='n'?nk(a.pid).localeCompare(nk(b.pid),'cs')*d:(b[k]-a[k])*-d||nk(a.pid).localeCompare(nk(b.pid),'cs'));
   const anyPlayed=det.some(x=>x.hral!==null);
@@ -480,6 +527,8 @@ document.addEventListener('click',e=>{
   if(a==='copy'){const t=message(b.dataset.w);navigator.clipboard.writeText(t).then(()=>toast('Zkopírováno, vlož do WhatsAppu.'),()=>prompt('Zkopíruj text:',t))}
   if(a==='st'){statTeam=b.dataset.t;render()}
   if(a==='sort'){const k=b.dataset.k;statSort=statSort.k===k?{k,d:-statSort.d}:{k,d:-1};render()}
+  if(a==='smode'){statMode=b.dataset.k;render();return}
+  if(a==='strp'){strPid=strPid===b.dataset.pid?'':b.dataset.pid;render();return}
   if(a==='sp'){statPid=statPid===b.dataset.pid?'':b.dataset.pid;render()}
   if(a==='csv'){const{rows}=stats(statTeam);csv([['Hráč','Družstvo',...COLS.map(c=>c[1])],...rows.map(r=>[P(r.pid).name,statTeam||'vše',...COLS.map(([c])=>r[c])])],`statistiky-${statTeam||'vse'}.csv`)}
   if(a==='csvd'){const{det}=stats(statTeam);csv([['Hráč','Družstvo','Datum','Čas','Soupeř','Odpověď','Základ','Náhradník','Naskočil','Hrál'],...det.map(x=>[P(x.pid).name,x.m.team,x.m.date,x.m.time,x.m.opp,x.v==='y'?'mohl':x.v==='n'?'nemohl':'bez odpovědi',x.zaklad?1:0,x.nahr?1:0,x.naskocil?1:0,x.hral===null?'':x.hral?1:0])],`statistiky-zapasy-${statTeam||'vse'}.csv`)}

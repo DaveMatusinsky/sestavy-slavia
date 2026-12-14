@@ -20,7 +20,8 @@ const MCOLS = ['id', 'team', 'date', 'time', 'opp', 'home', 'stis', 'moved', 'go
 const LCOLS = ['mid', 'data', 'at'];
 const CCOLS = ['mid', 'drivers', 'at'];
 const HCOLS = ['at', 'by', 'typ', 'mid', 'pid', 'z', 'na'];
-const S = { P: 'hraci', M: 'zapasy', L: 'sestavy2', C: 'auta2', H: 'historie' };
+const S = { P: 'hraci', M: 'zapasy', L: 'sestavy2', C: 'auta2', H: 'historie', R: 'str_historie' };
+const RCOLS = ['date', 'id', 'str'];
 
 /* ---------- pomocné ---------- */
 const J = (s, d) => { try { const v = JSON.parse(s); return v == null ? d : v; } catch (e) { return d; } };
@@ -194,7 +195,7 @@ function state_(ctx, me, sync, role) {
     matches: ctx.matches.map(m => ({ id: m.id, team: m.team, date: m.date, time: m.time, opp: m.opp, home: m.home, moved: m.moved, gone: m.gone, played: m.played })),
     captains: caps, admins: ctx.cfg.admins, season: season_(), deadlineH: DEADLINE_H,
     syncAt: P.getProperty('syncAt') || '', syncReq: P.getProperty('syncReq') || '',
-    syncErr: admin ? (P.getProperty('syncErr') || '') : '', now: Date.now()
+    syncErr: admin ? (P.getProperty('syncErr') || '') : '', strHist: strHist_(), now: Date.now()
   };
 }
 
@@ -393,9 +394,12 @@ function syncOp_(ctx, b) {
       if (Number(x.str) > 0 && Number(x.str) !== Number(p.str)) { log_(ctx.H, 'stis', 'str', '', p.id, p.str, x.str); ctx.PT.set(p, 'str', Number(x.str)); n++; }
       if (Number(x.born) > 1900 && Number(x.born) !== Number(p.born)) ctx.PT.set(p, 'born', Number(x.born));
     });
+    // snímek STR všech hráčů k dnešku pro graf vývoje
+    addStr_((b.players || []).filter(x => Number(x.str) > 0).map(x => [Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'), String(x.id), Number(x.str)]));
     P.setProperty('syncAt', new Date().toISOString()); P.deleteProperty('syncErr');
     return n;
   }
+  if (b.op === 'strHistory') return addStr_((b.rows || []).filter(r => Array.isArray(r) && /^\d{4}-\d{2}-\d{2}$/.test(r[0]) && r[1] && Number(r[2]) > 0).map(r => [r[0], String(r[1]), Number(r[2])]));
   if (b.op === 'setPlayed') {
     const m = ctx.matches.find(x => x.id === String(b.mid)); if (!m) throw new Error('Zápas nenalezen');
     ctx.MT.set(m._o, 'played', JSON.stringify((b.ids || []).map(String).slice(0, 8)));
@@ -447,6 +451,36 @@ function mergeMatches_(ctx, list, season) {
   if (season) P.setProperty('season', String(season));
   P.setProperty('syncAt', new Date().toISOString()); P.deleteProperty('syncErr');
   ctx.matches = matchesOf_(table_(S.M, MCOLS, true));
+  return out;
+}
+
+/* ---------- historie STR ---------- */
+/** Přidá řádky [datum, id, STR]; pro stejné datum a hráče přepíše hodnotu. */
+function addStr_(rows) {
+  if (!rows.length) return 0;
+  const s = sheet_(S.R, RCOLS, true);
+  const v = s.getDataRange().getValues();
+  const idx = {};
+  v.slice(1).forEach((r, i) => { idx[cellStr_(r[0], 'yyyy-MM-dd') + '|' + r[1]] = i + 2; });
+  const add = [];
+  rows.forEach(r => {
+    const k = r[0] + '|' + r[1];
+    if (idx[k] > 0) s.getRange(idx[k], 3).setValue(r[2]);
+    else if (idx[k] < 0) add[-idx[k] - 1][2] = r[2];
+    else { add.push(r); idx[k] = -add.length; }
+  });
+  if (add.length) s.getRange(s.getLastRow() + 1, 1, add.length, 3).setValues(add);
+  return add.length;
+}
+function strHist_() {
+  const s = ss_().getSheetByName(S.R);
+  const out = {};
+  if (!s) return out;
+  s.getDataRange().getValues().slice(1).forEach(r => {
+    if (!r[1]) return;
+    (out[String(r[1])] = out[String(r[1])] || []).push([cellStr_(r[0], 'yyyy-MM-dd'), Number(r[2])]);
+  });
+  Object.keys(out).forEach(k => out[k].sort((a, b) => a[0] < b[0] ? -1 : 1));
   return out;
 }
 
