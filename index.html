@@ -435,13 +435,14 @@ function delta(h,days){
   return last[1]-base[1];
 }
 const dtx=v=>v==null?'<span class="mut">–</span>':v>0?`<span style="color:var(--ok)">+${v}</span>`:v<0?`<span style="color:var(--red)">${v}</span>`:'<span class="mut">0</span>';
+function seasonDelta(h){const s0=`${S.season}-07-01`,f=h.find(x=>x[0]>=s0);return f&&h.length>1?h[h.length-1][1]-f[1]:null}
 function strView(){
   const ps=S.players.filter(p=>p.active&&p.str>0&&(!statTeam||p.el.includes(statTeam))).sort((a,b)=>b.str-a.str);
   const any=ps.some(p=>series(p).length>1);
   let h=`<p class="mut">Vývoj STR (ELO) ze STISu. Data se obnovují jednou za 14 dní${S.syncAt?`, naposledy ${ft(new Date(S.syncAt))}`:''}. Ťukni na hráče pro graf.</p>`;
   if(!any)h+=`<p class="mut">Historie se začne plnit s první aktualizací ze STISu.</p>`;
   h+=`<div class="tw"><table><thead><tr><th>Hráč</th><th>STR</th><th>14 dní</th><th>Sezóna</th><th style="text-align:left">Vývoj</th></tr></thead><tbody>${ps.map(p=>{const se=series(p);
-    return `<tr class="click" data-a="strp" data-pid="${p.id}"><td>${esc(nick(p))}</td><td><b>${p.str}</b></td><td>${dtx(delta(se,14))}</td><td>${dtx(se.length>1?se[se.length-1][1]-se[0][1]:null)}</td><td style="text-align:left">${spark(se,90,24)}</td></tr>`}).join('')}</tbody></table></div>`;
+    return `<tr class="click" data-a="strp" data-pid="${p.id}"><td>${esc(nick(p))}</td><td><b>${p.str}</b></td><td>${dtx(delta(se,14))}</td><td>${dtx(seasonDelta(se))}</td><td style="text-align:left">${spark(se,90,24)}</td></tr>`}).join('')}</tbody></table></div>`;
   const sp=strPid&&P(strPid);
   if(sp){const se=series(sp);
     h+=`<div class="card" style="margin-top:12px"><h3>${esc(sp.name)} <span class="mut" style="font-weight:400">STR ${sp.str}</span></h3>${se.length>1?spark(se,340,150,true):'<p class="mut">Zatím jen jedna hodnota.</p>'}<ul class="log">${se.slice().reverse().slice(0,8).map(([d,v],i,a)=>`<li>${fd(d)} · ${v}${a[i+1]?` (${dtx(v-a[i+1][1])})`:''}</li>`).join('')}</ul></div>`;

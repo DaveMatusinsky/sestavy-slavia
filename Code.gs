@@ -399,7 +399,10 @@ function syncOp_(ctx, b) {
     P.setProperty('syncAt', new Date().toISOString()); P.deleteProperty('syncErr');
     return n;
   }
-  if (b.op === 'strHistory') return addStr_((b.rows || []).filter(r => Array.isArray(r) && /^\d{4}-\d{2}-\d{2}$/.test(r[0]) && r[1] && Number(r[2]) > 0).map(r => [r[0], String(r[1]), Number(r[2])]));
+  if (b.op === 'strHistory') {
+    if (b.replace) { const rs = ss_().getSheetByName(S.R); if (rs && rs.getLastRow() > 1) rs.deleteRows(2, rs.getLastRow() - 1); }
+    return addStr_((b.rows || []).filter(r => Array.isArray(r) && /^\d{4}-\d{2}-\d{2}$/.test(r[0]) && r[1] && Number(r[2]) > 0).map(r => [r[0], String(r[1]), Number(r[2])]));
+  }
   if (b.op === 'setPlayed') {
     const m = ctx.matches.find(x => x.id === String(b.mid)); if (!m) throw new Error('Zápas nenalezen');
     ctx.MT.set(m._o, 'played', JSON.stringify((b.ids || []).map(String).slice(0, 8)));
