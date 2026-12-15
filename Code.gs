@@ -143,8 +143,18 @@ function saveLineup_(LT, mid, lu) {
 }
 
 /**
+ * Může hráč hrát za družstvo v daném zápase? Soupiska hráče je nejnižší družstvo, za které smí hrát.
+ * Hráč ze soupisky B nastupuje za A jen doma, venku se mu A nenabízí ani jako náhradník.
+ */
+function canPlay_(p, m) {
+  if (!p.active || p.el.indexOf(m.team) < 0) return false;
+  const roster = p.el.slice().sort().pop();
+  return !(m.team === 'A' && !m.home && roster === 'B');
+}
+/**
  * Sestavy všech zápasů najednou (stejná funkce je v index.html i Code.gs, při změně upravit obě).
  * Zápasy jdou po dnech a v rámci dne A, B, C; hráč, který už hraje jiný zápas do 3 hodin, se nebere.
+ * Hráč ze soupisky B se do venkovního zápasu A nenabízí (canPlay_).
  * Bez sestavy od vedoucího se sestaví doporučená: 4 nejlepší podle STR, kdo nedal Nemůžu, a další 2 jako N1, N2.
  * Když hráč v základu dá Nemůžu, nastoupí N1/N2 s odpovědí Můžu, jinak nejlepší volný hráč podle STR
  * (napřed ti s odpovědí Můžu, pak ti, kdo ještě neodpověděli).
@@ -158,7 +168,7 @@ function plan_(matches, players, ansOf, lus, autoFrom, startOf) {
   ms.forEach(m => {
     const a = ansOf(m.id) || {}, lu = lus[m.id] || {};
     const busy = pid => used.some(u => u.p === pid && u.d === m.date && Math.abs(u.t - mins(m.time)) < 180);
-    const el = players.filter(p => p.active && p.el.indexOf(m.team) >= 0).sort((x, y) => y.str - x.str);
+    const el = players.filter(p => canPlay_(p, m)).sort((x, y) => y.str - x.str);
     let res = null;
     if (lu.frozen && lu.final) {
       const f = lu.final;
@@ -166,7 +176,9 @@ function plan_(matches, players, ansOf, lus, autoFrom, startOf) {
     } else if (lu.prop || startOf(m) >= autoFrom) {
       const pad = (x, n) => { const r = (x || []).slice(0, n).map(v => v || ''); while (r.length < n) r.push(''); return r; };
       let main, subs, src;
-      if (lu.prop) { main = pad(lu.prop.main, 4); subs = pad(lu.prop.subs, 2).map(x => main.indexOf(x) >= 0 ? '' : x); src = 'captain'; }
+      // hráč, který za družstvo v tomto zápase hrát nesmí, se bere jako prázdné místo
+      const okId = x => x && el.some(q => q.id === x) ? x : '';
+      if (lu.prop) { main = pad(lu.prop.main, 4).map(okId); subs = pad(lu.prop.subs, 2).map(okId).map(x => main.indexOf(x) >= 0 ? '' : x); src = 'captain'; }
       else {
         const av = el.filter(p => a[p.id] !== 'n' && !busy(p.id)).map(p => p.id);
         main = pad(av.slice(0, 4), 4); subs = pad(av.slice(4, 6), 2); src = 'auto';
