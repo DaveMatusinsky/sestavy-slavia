@@ -144,17 +144,19 @@ function saveLineup_(LT, mid, lu) {
 
 /**
  * Může hráč hrát za družstvo v daném zápase? Soupiska hráče je nejnižší družstvo, za které smí hrát.
- * Hráč ze soupisky B nastupuje za A jen doma, venku se mu A nenabízí ani jako náhradník.
+ * Za vyšší družstvo, než je jeho soupiska (B za A, C za A nebo B), nastupuje hráč jen doma;
+ * venku se mu vyšší družstvo nenabízí ani jako náhradník.
  */
 function canPlay_(p, m) {
   if (!p.active || p.el.indexOf(m.team) < 0) return false;
   const roster = p.el.slice().sort().pop();
-  return !(m.team === 'A' && !m.home && roster === 'B');
+  return m.home || roster <= m.team;
 }
 /**
  * Sestavy všech zápasů najednou (stejná funkce je v index.html i Code.gs, při změně upravit obě).
- * Zápasy jdou po dnech a v rámci dne A, B, C; hráč, který už hraje jiný zápas do 3 hodin, se nebere.
- * Hráč ze soupisky B se do venkovního zápasu A nenabízí (canPlay_).
+ * Zápasy jdou po dnech a v rámci dne A, B, C; automatika dá hráče jen do jednoho zápasu za den.
+ * Dva zápasy v jednom dni může hráči dát jen vedoucí ve své sestavě.
+ * Hráč z nižší soupisky se do venkovního zápasu vyššího družstva nenabízí (canPlay_).
  * Bez sestavy od vedoucího se sestaví doporučená: 4 nejlepší podle STR, kdo nedal Nemůžu, a další 2 jako N1, N2.
  * Když hráč v základu dá Nemůžu, nastoupí N1/N2 s odpovědí Můžu, jinak nejlepší volný hráč podle STR
  * (napřed ti s odpovědí Můžu, pak ti, kdo ještě neodpověděli).
@@ -167,7 +169,7 @@ function plan_(matches, players, ansOf, lus, autoFrom, startOf) {
   const used = [], out = {};
   ms.forEach(m => {
     const a = ansOf(m.id) || {}, lu = lus[m.id] || {};
-    const busy = pid => used.some(u => u.p === pid && u.d === m.date && Math.abs(u.t - mins(m.time)) < 180);
+    const busy = pid => used.some(u => u.p === pid && u.d === m.date);
     const el = players.filter(p => canPlay_(p, m)).sort((x, y) => y.str - x.str);
     let res = null;
     if (lu.frozen && lu.final) {
