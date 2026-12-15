@@ -154,7 +154,9 @@ function canPlay_(p, m) {
 }
 /**
  * Sestavy všech zápasů najednou (stejná funkce je v index.html i Code.gs, při změně upravit obě).
- * Zápasy jdou po dnech a v rámci dne A, B, C; automatika dá hráče jen do jednoho zápasu za den.
+ * Zápasy jdou po dnech a v rámci dne A, B, C. Hráč smí v jednom dni hrát za dvě družstva jen tehdy,
+ * když jsou oba zápasy doma; je-li některý venku, automatika ho dá jen do jednoho (dvojkolo téhož
+ * družstva hraje stejná sestava).
  * Dva zápasy v jednom dni může hráči dát jen vedoucí ve své sestavě.
  * Hráč z nižší soupisky se do venkovního zápasu vyššího družstva nenabízí (canPlay_).
  * Bez sestavy od vedoucího se sestaví doporučená: 4 nejlepší podle STR, kdo nedal Nemůžu, a další 2 jako N1, N2.
@@ -169,7 +171,7 @@ function plan_(matches, players, ansOf, lus, autoFrom, startOf) {
   const used = [], out = {};
   ms.forEach(m => {
     const a = ansOf(m.id) || {}, lu = lus[m.id] || {};
-    const busy = pid => used.some(u => u.p === pid && u.d === m.date);
+    const busy = pid => used.some(u => u.p === pid && u.d === m.date && u.team !== m.team && !(u.home && m.home));
     const el = players.filter(p => canPlay_(p, m)).sort((x, y) => y.str - x.str);
     let res = null;
     if (lu.frozen && lu.final) {
@@ -201,7 +203,7 @@ function plan_(matches, players, ansOf, lus, autoFrom, startOf) {
       });
       res = { src: src, frozen: false, slots: slots, bench: subs.filter(x => x && !usedSub[x]), subs: subs };
     }
-    if (res) { res.slots.forEach(s => { if (s.p) used.push({ p: s.p, d: m.date, t: mins(m.time) }); }); out[m.id] = res; }
+    if (res) { res.slots.forEach(s => { if (s.p) used.push({ p: s.p, d: m.date, t: mins(m.time), team: m.team, home: !!m.home }); }); out[m.id] = res; }
   });
   return out;
 }
